@@ -1,0 +1,27 @@
+{
+  "ultimoId": 2,
+  "citas": [
+    {
+      "id": 1,
+      "telefono": "10801993797819@lid",
+      "nombre": "Itzel",
+      "fecha": "2026-09-03",
+      "hora": "10:00",
+      "servicio": "Automatización",
+      "estado": "agendada",
+      "creadaEn": "2026-08-28T17:46:36.662Z"
+    },
+    {
+      "id": 2,
+      "telefono": "17197636276326@lid",
+      "nombre": "Megan",
+      "fecha": "2026-08-28",
+      "hora": "12:00",
+      "servicio": "Automatización",
+      "estado": "agendada",
+      "creadaEn": "2026-08-28T17:59:59.557Z",
+      "recordatorioEnviado": true,
+      "recordatorioEn": "2026-08-28T18:00:11.904Z"
+    }
+  ]
+}
