@@ -18,6 +18,7 @@ const {
 
 const sesiones = new Map();
 
+// --- Agendar ---
 function quiereAgendar(t) {
     if (quiereReagendar(t) || quiereCancelar(t)) return false;
     return (
@@ -32,6 +33,7 @@ function quiereAgendar(t) {
     );
 }
 
+// --- Cancelar ---
 function quiereCancelar(t) {
     return (
         t === '6' ||
@@ -82,6 +84,7 @@ function enModoCancelar(from) {
     return sesiones.get(from)?.modo === 'cancelar';
 }
 
+// Inicia el ciclo de cancelar cita (opción 6).
 function iniciarCancelar(from) {
     const lista = db.citasPorTelefono(from);
     if (!lista.length) {
@@ -131,6 +134,7 @@ function empezarReagendar(from, cita) {
     );
 }
 
+// Inicia el ciclo de agendar cita (opción 5).
 function iniciar(from) {
     sesiones.set(from, { paso: 'nombre', datos: {} });
     return (
@@ -252,7 +256,7 @@ function manejar(from, textoOriginal) {
     }
 
     if (sesion.paso === 'confirmacion_cancelar') {
-        if (t === 'si' || t === 'ok') {
+        if (t === 'si' || t === 'ok' || t === 'simon') {
             const result = db.cancelarCita(sesion.citaId, from);
             sesiones.delete(from);
             if (!result.ok) {
@@ -376,7 +380,7 @@ function manejar(from, textoOriginal) {
     }
 
     if (sesion.paso === 'confirmacion') {
-        if (t === 'si' || t === 'sí' || t === 'ok' || t === 'confirmar') {
+        if (t === 'si' || t === 'sí' || t === 'ok' || t === 'simon' || t === 'confirmar') {
             if (sesion.modo === 'reagendar') {
                 const result = db.reagendarCita(sesion.citaId, from, {
                     fecha: sesion.datos.fecha,
@@ -469,6 +473,7 @@ function citasParaRecordar() {
         .map((c) => ({ cita: c, minutos: minutosHastaCita(c.fecha, c.hora) }));
 }
 
+// Tiempo de espera: avisa N minutos antes de la cita.
 function iniciarRecordatorios(enviar) {
     const revisar = async () => {
         const lista = citasParaRecordar();

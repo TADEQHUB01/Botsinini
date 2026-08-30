@@ -116,10 +116,9 @@ function avisarAsesor({ from, telefono, nombre, descripcion, body, id }) {
             `Nombre: ${nombre || '—'}\n` +
             `WhatsApp: ${chat}\n` +
             `Qué necesita: ${descripcion || body || '—'}\n\n` +
-            'El bot quedó en espera SOLO en ese chat.\n' +
-            'Saluda con *hola que tal* para atender tú.\n' +
-            'Lo que escribas después no enciende el bot.\n' +
-            'Al terminar escribe *quedo al pendiente*.'
+            'Si quieres atender tú, escribe *hola que tal* en ESE chat.\n' +
+            'Eso pausa el bot SOLO ahí. Los demás chats siguen.\n' +
+            'Al terminar escribe *quedo pendiente de mi parte es todo*.'
     );
 }
 
@@ -130,5 +129,6 @@ module.exports = {
     registrarIdAdmin,
     destino,
     avisarCita,
-    avisarAsesor
+    avisarAsesor,
+    avisar
 };

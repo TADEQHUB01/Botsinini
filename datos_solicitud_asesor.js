@@ -2,19 +2,13 @@ const db = require('./db');
 const notificaciones = require('./notificaciones');
 
 const sesiones = new Map();
-const pausarPendiente = new Set();
 
 function tieneSesion(from) {
     return sesiones.has(from);
 }
 
 function cerrarSesion(from) {
-    pausarPendiente.delete(from);
     return sesiones.delete(from);
-}
-
-function consumirPausaPendiente(from) {
-    return pausarPendiente.delete(from);
 }
 
 function iniciar(from) {
@@ -72,7 +66,6 @@ function manejar(from, textoOriginal) {
         });
         sesiones.delete(from);
         notificaciones.avisarAsesor(solicitud);
-        pausarPendiente.add(from);
         console.log(
             `Solicitud de asesor folio=${solicitud.id} nombre=${solicitud.nombre}`
         );
@@ -89,7 +82,6 @@ function manejar(from, textoOriginal) {
 module.exports = {
     tieneSesion,
     cerrarSesion,
-    consumirPausaPendiente,
     iniciar,
     manejar
 };

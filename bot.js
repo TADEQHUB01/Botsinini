@@ -7,6 +7,7 @@ const citas = require('./citas');
 const stock = require('./stock');
 const notificaciones = require('./notificaciones');
 const asesor = require('./datos_solicitud_asesor');
+const listaInfo = require('./lista_info');
 
 function textoStock() {
     return Object.values(stock)
@@ -60,9 +61,17 @@ const RESPUESTAS = {
         '✨ ¿Te gustaría agendar una cita para realizar una cotización?\n\n' +
         'Escribe *SI* para agendar o *NO* para continuar en el chat.',
     precios:
-        '✨ Estos son nuestros servicios y precios de referencia:\n\n' +
-        textoStock() +
-        '\n\nEl costo final depende del proyecto. Escribe *cotizar* para agendar una cotización.',
+        '💰 *Precios de referencia Ajustech*\n\n' +
+        '🤖 *Chatbot*\n' +
+        '💵 Configuración: *$2000 MXN*\n' +
+        '💸 Renta mensual: *$600 MXN*\n' +
+        '🔥 ¡No pierdas más clientes!\n\n' +
+        '🌐 *Sitio web*\n' +
+        '💵 Desde *$3,500 MXN*\n\n' +
+        '⚙️ *Automatización*\n' +
+        '💵 *$3,500 MXN*\n\n' +
+        '📌 El costo final depende del proyecto.\n' +
+        'Escribe *cotizar* para agendar una cotización.',
     horario:
         '✨ Nuestro horario de atención es de lunes a viernes, de 9:00 a 18:00 (hora de México).',
     contacto:
@@ -73,7 +82,18 @@ const RESPUESTAS = {
         'Escribe *SI* o *NO*.',
     asesor:
         '✨ Claro, te contactamos con un asesor.\n\n' +
-        'Dime tu nombre y luego una breve descripción de lo que necesitas.'
+        'Dime tu nombre y luego una breve descripción de lo que necesitas.',
+    graciasAclarar:
+        '✨ Con gusto.\n\n' +
+        '¿Ese *gracias* era para terminar, o gustas continuar con alguna tarea?\n' +
+        'Escribe *OK* o *SI* para seguir, o *NO* si ya era todo.',
+    satisfaccion:
+        '✨ Perfecto.\n\n' +
+        '¿Quedaste satisfecho con la atención?\n' +
+        'Escribe *SI* o *NO*.',
+    encuesta:
+        '✨ ¿Qué calificación le da al servicio?\n' +
+        'Del *1* al *5* (5 es excelente).'
 };
 
 const chromePath = [
@@ -82,12 +102,50 @@ const chromePath = [
     process.env.LOCALAPPDATA + '\\Google\\Chrome\\Application\\chrome.exe'
 ].find((p) => p && fs.existsSync(p));
 
+// --- Tiempo de espera (inactividad) ---
+const INACTIVIDAD_MS = 10 * 60 * 1000;
+const CIERRE_ESPERA_MS = 2 * 60 * 1000;
+
+const MENSAJE_CIERRE =
+    '✨ Gracias por contactarnos.\n\n' +
+    '¿Gusta realizar o continuar alguna tarea?\n' +
+    'Escribe *OK* o *SI* para continuar, o *NO* para cerrar el chat.';
+
+const MENSAJE_CIERRE_NO =
+    '✨ Gracias a ti. Quedo al pendiente.\nCuando gustes, escribe *hola* y continuamos.';
+
+const MENSAJE_SATISFECHO =
+    '✨ Nos alegra que hayas quedado satisfecho. Quedo al pendiente.\nCuando gustes, escribe *hola* y continuamos.';
+
+const MENSAJE_CIERRE_SILENCIO =
+    '✨ El chat quedó cerrado. Escribe *hola* cuando quieras volver.';
+
+const MENSAJE_TICKET =
+    '¿Necesitas algo más o cerramos el ticket?\n' +
+    'Escribe *SI* para continuar, o *NO* para cerrar.';
+
+const MENSAJE_TICKET_CERRADO =
+    '✨ Ticket cerrado. Cuando necesites algo, escribe *hola*.';
+
+// --- Boletín admin: *enviar info* ---
+const BOLETIN =
+    '✨ Aprovecha nuestros precios.\n\n' +
+    'Configuración de chatbot: *$2,000 MXN*\n' +
+    '(ahora da pena cobrarlo)\n' +
+    'Renta mensual: *$600 MXN*\n\n' +
+    'Sitios web se cotizan por separado.\n' +
+    'Pide un *asesor* para obtener una cotización.';
+
 const respondidos = new Set();
 const esperaCitaCotizacion = new Set();
 const esperaAsesor = new Set();
-const chatsEnEspera = new Set();
+const esperaCierre = new Set(); // ticket / inactividad: ¿algo más o cerrar?
+const esperaGracias = new Map(); // gracias: ¿terminar o continuar?
+const esperaEncuesta = new Set();
+const pausaPorChat = new Map(); // chatId -> bool; solo ese chat
 const idsEnviadosPorBot = new Set();
 const ultimoEnvioBot = new Map();
+const timersInactividad = new Map();
 let enviandoBot = 0;
 
 function normalizar(texto) {
@@ -95,8 +153,50 @@ function normalizar(texto) {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/[\u00A0\u202F\u2007\u2009]/g, ' ')
+        .replace(/\s+/g, ' ')
         .trim()
         .toLowerCase();
+}
+
+function serializado(valor) {
+    if (!valor) return '';
+    if (typeof valor === 'object') return String(valor._serialized || valor.id || '');
+    return String(valor);
+}
+
+function esIdIgnorar(id) {
+    return (
+        !id ||
+        id === 'status@broadcast' ||
+        id.endsWith('@g.us') ||
+        id.endsWith('@broadcast') ||
+        id.endsWith('@newsletter')
+    );
+}
+
+function esIdPropio(id) {
+    const s = String(id || '');
+    if (!s) return true;
+    if (notificaciones.esAdmin(s)) return true;
+    try {
+        const wid = client.info?.wid;
+        if (!wid) return false;
+        if (String(wid._serialized) === s) return true;
+        const user = String(wid.user || '');
+        if (user && (s === `${user}@c.us` || s === `${user}@lid`)) return true;
+        const lid = serializado(wid.lid);
+        if (lid && lid === s) return true;
+    } catch {
+        return false;
+    }
+    return false;
+}
+
+function esIdCliente(id) {
+    const s = String(id || '');
+    if (esIdIgnorar(s) || esIdPropio(s)) return false;
+    return s.endsWith('@c.us') || s.endsWith('@lid');
 }
 
 function idMensaje(msg) {
@@ -104,7 +204,65 @@ function idMensaje(msg) {
 }
 
 function chatId(msg) {
-    return msg.fromMe ? String(msg.to || '') : String(msg.from || '');
+    if (msg.fromMe) {
+        const candidatos = [msg.to, msg.id?.remote, msg._data?.to, msg._data?.id?.remote];
+        for (const raw of candidatos) {
+            const id = serializado(raw);
+            if (esIdCliente(id)) return id;
+        }
+        return serializado(msg.to || msg.id?.remote || '');
+    }
+    return String(msg.from || msg.id?.remote || '');
+}
+
+function idsDeEsteChat(msg) {
+    const ids = new Set();
+    const d = msg._data || {};
+    const candidatos = msg.fromMe
+        ? [
+              msg.to,
+              msg.id?.remote,
+              d.to,
+              d.id?.remote,
+              d.recipientLid,
+              d.toLid,
+              d.peerRecipientLid
+          ]
+        : [msg.from, msg.id?.remote, d.from, d.senderLid, d.peerRecipientLid];
+    for (const raw of candidatos) {
+        const id = serializado(raw);
+        if (esIdCliente(id)) ids.add(id);
+    }
+    return ids;
+}
+
+function estaPausado(id) {
+    return pausaPorChat.get(id) === true;
+}
+
+function chatEstaPausado(msg) {
+    for (const id of idsDeEsteChat(msg)) {
+        if (estaPausado(id)) return true;
+    }
+    return false;
+}
+
+async function idsDeEsteMensaje(msg) {
+    const ids = idsDeEsteChat(msg);
+    const probar = [];
+    try {
+        const chat = await msg.getChat();
+        probar.push(chat?.id?._serialized);
+    } catch {
+        for (const id of ids) probar.push(id);
+        const fallback = serializado(msg.to || msg.id?.remote);
+        if (esIdCliente(fallback)) probar.push(fallback);
+    }
+    for (const raw of probar) {
+        const sid = serializado(raw);
+        if (esIdCliente(sid)) ids.add(sid);
+    }
+    return ids;
 }
 
 function esChatPrivado(msg) {
@@ -131,8 +289,206 @@ function conEstadoHorario(texto) {
     return `${mensajeEstadoHorario()}\n\n${texto}`;
 }
 
+function esConfirmacionContinuar(t) {
+    return (
+        t === 'si' ||
+        t === 'ok' ||
+        t === 'okey' ||
+        t === 'okay' ||
+        t === 'vale' ||
+        t === 'simon'
+    );
+}
+
+// --- Tiempo de espera: si no escriben, pregunta y cierra ---
+function cancelarInactividad(from) {
+    const timer = timersInactividad.get(from);
+    if (timer) {
+        clearTimeout(timer);
+        timersInactividad.delete(from);
+    }
+}
+
+function programarInactividad(from, ms = INACTIVIDAD_MS) {
+    if (!from || estaPausado(from)) return;
+    cancelarInactividad(from);
+    const timer = setTimeout(() => {
+        timersInactividad.delete(from);
+        manejarInactividad(from).catch((err) => {
+            console.error('Error al cerrar chat por inactividad:', err.message);
+        });
+    }, ms);
+    timersInactividad.set(from, timer);
+}
+
+async function manejarInactividad(from) {
+    if (!from || estaPausado(from)) return;
+    if (esperaCierre.has(from)) {
+        esperaCierre.delete(from);
+        romperCiclo(from);
+        await enviar(from, MENSAJE_CIERRE_SILENCIO);
+        console.log(`Chat cerrado por inactividad: ${from}`);
+        return;
+    }
+    romperCiclo(from);
+    esperaCierre.add(from);
+    await enviar(from, MENSAJE_CIERRE);
+    programarInactividad(from, CIERRE_ESPERA_MS);
+    console.log(`Pregunta de cierre por inactividad: ${from}`);
+}
+
 function textoMenu() {
     return conEstadoHorario(MENU);
+}
+
+function textoContinuarCiclo() {
+    return '✨ Claro, seguimos.\n\n' + textoMenu();
+}
+
+function extraerCalificacion(t) {
+    const m = String(t || '').match(/\b([1-5])\b/);
+    if (m) return Number(m[1]);
+    if (t === 'uno' || t.includes('pesimo') || t.includes('muy mal')) return 1;
+    if (t === 'dos' || t === 'malo' || t === 'mal') return 2;
+    if (t === 'tres' || t === 'regular' || t === 'mas o menos') return 3;
+    if (t === 'cuatro' || t === 'bien' || t === 'bueno') return 4;
+    if (t === 'cinco' || t.includes('excelente') || t.includes('muy bien')) return 5;
+    return null;
+}
+
+function textoEncuestaCerrada(n) {
+    return (
+        `✨ Gracias. Calificó el servicio con *${n}/5*.\n\n` + MENSAJE_TICKET_CERRADO
+    );
+}
+
+function iniciarEncuesta(from) {
+    romperCiclo(from);
+    esperaEncuesta.add(from);
+    return RESPUESTAS.encuesta;
+}
+
+function debePreguntarTicket(from, respuesta) {
+    if (!from || !respuesta) return false;
+    if (estaPausado(from)) return false;
+    if (citas.tieneSesion(from) || asesor.tieneSesion(from)) return false;
+    if (esperaAsesor.has(from) || esperaCitaCotizacion.has(from)) return false;
+    if (esperaGracias.has(from) || esperaCierre.has(from) || esperaEncuesta.has(from)) {
+        return false;
+    }
+    if (respuesta === RESPUESTAS.limitado) return false;
+    if (respuesta === RESPUESTAS.cotizacion) return false;
+    if (
+        respuesta === RESPUESTAS.graciasAclarar ||
+        respuesta === RESPUESTAS.satisfaccion ||
+        respuesta === RESPUESTAS.encuesta
+    ) {
+        return false;
+    }
+    if (
+        respuesta === MENSAJE_CIERRE ||
+        respuesta === MENSAJE_CIERRE_NO ||
+        respuesta === MENSAJE_SATISFECHO ||
+        respuesta === MENSAJE_TICKET_CERRADO ||
+        (typeof respuesta === 'string' && respuesta.includes('Calificó el servicio'))
+    ) {
+        return false;
+    }
+    if (respuesta.includes('cerramos el ticket') || respuesta.includes('¿En qué puedo ayudarte?')) {
+        return false;
+    }
+    return true;
+}
+
+function conPreguntaTicket(from, respuesta) {
+    if (!debePreguntarTicket(from, respuesta)) return respuesta;
+    esperaCierre.add(from);
+    return `${respuesta}\n\n${MENSAJE_TICKET}`;
+}
+
+// --- Gracias: ¿era para terminar o para continuar? ---
+function esAgradecimiento(t) {
+    return (
+        t === 'gracias' ||
+        t === 'grax' ||
+        t === 'thanks' ||
+        t === 'thank you' ||
+        t === 'thx' ||
+        t.includes('gracias') ||
+        t.includes('thank you')
+    );
+}
+
+function restoTrasGracias(t) {
+    return String(t || '')
+        .replace(/muchas gracias/g, ' ')
+        .replace(/mil gracias/g, ' ')
+        .replace(/thank you/g, ' ')
+        .replace(/gracias/g, ' ')
+        .replace(/grax/g, ' ')
+        .replace(/thanks/g, ' ')
+        .replace(/thx/g, ' ')
+        .replace(/[,.!:;¿?]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function esCierrePorGracias(t) {
+    return (
+        t.includes('eso es todo') ||
+        t.includes('era todo') ||
+        t.includes('ya es todo') ||
+        t.includes('fue todo') ||
+        t.includes('nada mas') ||
+        t.includes('ya esta') ||
+        t.includes('ya quedo') ||
+        t.includes('adios') ||
+        t.includes('hasta luego') ||
+        t.includes('hasta pronto') ||
+        t === 'bye' ||
+        /(^|\s)bye(\s|$)/.test(t)
+    );
+}
+
+function esIntentoContinuar(t) {
+    return (
+        esConfirmacionContinuar(t) ||
+        t === 'continuar' ||
+        t === 'seguir' ||
+        t.includes('continuar') ||
+        t.includes('seguir') ||
+        t.includes('algo mas') ||
+        t.includes('otra cosa') ||
+        t.includes('otra tarea')
+    );
+}
+
+function esIntentoTerminar(t) {
+    return (
+        t === 'no' ||
+        t.startsWith('no ') ||
+        t.startsWith('no,') ||
+        t === 'terminar' ||
+        t === 'cerrar' ||
+        t.includes('cerrar') ||
+        t.includes('ticket') ||
+        t === 'adios' ||
+        t === 'nada' ||
+        t === 'era todo' ||
+        esCierrePorGracias(t)
+    );
+}
+
+function esSaludoInicio(t) {
+    if (esComandoPausar(t)) return false;
+    return (
+        t === 'hola' ||
+        t.startsWith('hola ') ||
+        t.includes('menu') ||
+        t.includes('buenas') ||
+        t === 'hi' ||
+        t === 'inicio'
+    );
 }
 
 function esSalir(t) {
@@ -144,46 +500,56 @@ function romperCiclo(from) {
     citas.cerrarSesion(from);
     esperaAsesor.delete(from);
     esperaCitaCotizacion.delete(from);
+    esperaCierre.delete(from);
+    esperaGracias.delete(from);
+    esperaEncuesta.delete(from);
+}
+
+function fraseComando(t) {
+    return String(t || '')
+        .replace(/[,.!:;¿?¡]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 function esComandoPausar(t) {
-    return (
-        t === 'hola que tal' ||
-        t.startsWith('hola que tal') ||
-        t === 'stop'
-    );
+    const s = fraseComando(t);
+    return s === 'hola que tal' || s.startsWith('hola que tal ');
 }
 
 function esComandoReanudar(t) {
-    return (
-        t === 'listo' ||
-        t === 'quedo al pendiente' ||
-        t.startsWith('quedo al pendiente') ||
-        t === 'ya conteste'
-    );
+    return t === 'quedo pendiente de mi parte es todo';
 }
 
 function fueEnvioDelBot(msg) {
     const id = idMensaje(msg);
     if (idsEnviadosPorBot.has(id)) return true;
-    if (enviandoBot > 0) return true;
+    const body = msg.body;
+    if (!body) return enviandoBot > 0;
+    const ahora = Date.now();
     const dest = chatId(msg);
-    const ultimo = ultimoEnvioBot.get(dest);
-    if (!ultimo) return false;
-    return ultimo.body === msg.body && Date.now() - ultimo.t < 8000;
+    const candidatos = [ultimoEnvioBot.get(dest)];
+    if (enviandoBot > 0) {
+        for (const u of ultimoEnvioBot.values()) candidatos.push(u);
+    }
+    return candidatos.some((u) => u && u.body === body && ahora - u.t < 8000);
 }
 
 function pausarChat(id, motivo) {
-    if (!id || chatsEnEspera.has(id)) return;
+    if (!esIdCliente(id) || estaPausado(id)) return false;
+    cancelarInactividad(id);
     romperCiclo(id);
-    chatsEnEspera.add(id);
-    console.log(`Espera admin ON: ${id} (${motivo})`);
+    pausaPorChat.set(id, true);
+    console.log(`Pausa ON (${motivo}): ${id}`);
+    return true;
 }
 
 function reanudarChat(id) {
-    const habia = chatsEnEspera.delete(id);
-    if (habia) console.log(`Espera admin OFF: ${id}`);
-    return habia;
+    if (!estaPausado(id)) return false;
+    pausaPorChat.set(id, false);
+    console.log(`Pausa OFF: ${id}`);
+    programarInactividad(id);
+    return true;
 }
 
 function elegirRespuesta(texto) {
@@ -272,6 +638,64 @@ async function enviar(destino, texto) {
     }
 }
 
+function esComandoBoletin(t) {
+    return t === 'enviar info' || t === 'boletin';
+}
+
+function esComandoAgregarLista(t) {
+    return t === 'agregar info' || t === 'agregar lista';
+}
+
+function esComandoQuitarLista(t) {
+    return t === 'quitar info' || t === 'quitar lista';
+}
+
+function esComandoVerLista(t) {
+    return t === 'ver lista' || t === 'lista info' || t === 'ver info';
+}
+
+async function destinatariosBoletin() {
+    return listaInfo.idsParaEnvio(client);
+}
+
+async function enviarBoletin() {
+    const destinos = await destinatariosBoletin();
+    if (!destinos.length) {
+        return { total: 0, ok: 0 };
+    }
+    let ok = 0;
+    for (const id of destinos) {
+        const sent = await enviar(id, BOLETIN);
+        if (sent) ok += 1;
+        await new Promise((r) => setTimeout(r, 700));
+    }
+    return { total: destinos.length, ok };
+}
+
+async function mandarBoletinAdmin(reporteA) {
+    const reporte = reporteA || notificaciones.destino();
+    const destinos = await destinatariosBoletin();
+    if (!destinos.length) {
+        const vacia = listaInfo.textoLista();
+        if (reporte) await enviar(reporte, vacia);
+        return false;
+    }
+    if (reporte) {
+        await enviar(reporte, `✨ Enviando boletín a ${destinos.length} contacto(s) de la lista…`);
+    }
+    try {
+        const r = await enviarBoletin();
+        const resumen = `✨ Boletín enviado: ${r.ok} de ${r.total} de la lista.`;
+        console.log(resumen);
+        if (reporte) await enviar(reporte, resumen);
+        return true;
+    } catch (err) {
+        console.error('Boletín:', err.message);
+        if (reporte) await enviar(reporte, 'No se pudo enviar el boletín.');
+        return false;
+    }
+}
+
 async function responder(msg) {
     const id = idMensaje(msg);
     if (respondidos.has(id)) return;
@@ -280,8 +704,32 @@ async function responder(msg) {
     if (!texto) return;
 
     if (msg.fromMe) {
-        if (idsEnviadosPorBot.has(id) || fueEnvioDelBot(msg)) return;
         notificaciones.registrarIdAdmin(msg.from);
+
+        if (esComandoPausar(texto) || esComandoReanudar(texto)) {
+            respondidos.add(id);
+            const destinos = await idsDeEsteMensaje(msg);
+            if (!destinos.size) {
+                console.log(
+                    `hola que tal: no es este chat (from=${msg.from} to=${msg.to} remote=${msg.id?.remote})`
+                );
+                return;
+            }
+            if (esComandoReanudar(texto)) {
+                for (const d of destinos) reanudarChat(d);
+                const dest = [...destinos][0];
+                await enviar(
+                    dest,
+                    '✨ El chatbot volvió a estar activo. Escribe *menú* si necesitas algo más.'
+                );
+                return;
+            }
+            for (const d of destinos) pausarChat(d, 'hola que tal');
+            console.log(`Pausa SOLO este chat (hola que tal): ${[...destinos].join(',')}`);
+            return;
+        }
+
+        if (idsEnviadosPorBot.has(id) || fueEnvioDelBot(msg)) return;
         const dest = chatId(msg);
 
         if (citas.quiereAgendaAdmin(texto)) {
@@ -292,37 +740,175 @@ async function responder(msg) {
             return;
         }
 
-        if (!esChatPrivado(msg) || notificaciones.esAdmin(dest)) return;
-
-        respondidos.add(id);
-        if (esComandoReanudar(texto)) {
-            reanudarChat(dest);
+        if (esComandoBoletin(texto)) {
+            respondidos.add(id);
+            console.log('Admin: enviar info (boletín)');
+            await mandarBoletinAdmin(notificaciones.destino() || msg.from);
+            return;
+        }
+        if (esComandoVerLista(texto)) {
+            respondidos.add(id);
+            await enviar(notificaciones.destino() || msg.from, listaInfo.textoLista());
+            return;
+        }
+        if (esComandoAgregarLista(texto)) {
+            respondidos.add(id);
+            const reporte = notificaciones.destino() || msg.from;
+            if (!dest || notificaciones.esAdmin(dest)) {
+                await enviar(reporte, 'Abre el chat del contacto y escribe *agregar info*.');
+                return;
+            }
+            const r = listaInfo.agregar(dest);
             await enviar(
-                dest,
-                '✨ El chatbot volvió a estar activo. Escribe *menú* si necesitas algo más.'
+                reporte,
+                r.ok ? `✨ Agregado a la lista de boletín. Total: ${r.total}` : `✨ ${r.error}`
             );
             return;
         }
-        if (esComandoPausar(texto)) {
-            pausarChat(dest, 'hola que tal');
-            console.log(`Pausa este chat: ${dest}`);
+        if (esComandoQuitarLista(texto)) {
+            respondidos.add(id);
+            const reporte = notificaciones.destino() || msg.from;
+            if (!dest || notificaciones.esAdmin(dest)) {
+                await enviar(reporte, 'Abre el chat del contacto y escribe *quitar info*.');
+                return;
+            }
+            const r = listaInfo.quitar(dest);
+            await enviar(
+                reporte,
+                r.ok ? `✨ Quitado de la lista. Total: ${r.total}` : `✨ ${r.error}`
+            );
             return;
-        }
-        if (!chatsEnEspera.has(dest)) {
-            pausarChat(dest, 'admin contestando');
         }
         return;
     }
 
     if (!esChatPrivado(msg)) return;
-    if (chatsEnEspera.has(msg.from)) {
+    if (chatEstaPausado(msg)) {
         respondidos.add(id);
         console.log(`Silencio, admin atiende: ${msg.from}`);
         return;
     }
     if (texto.includes('chatbot de ajustech')) return;
 
+    if (esSaludoInicio(texto)) {
+        romperCiclo(msg.from);
+        cancelarInactividad(msg.from);
+        respondidos.add(id);
+        console.log('if -> hola / menu');
+        const okHola = await enviar(msg.from, textoMenu());
+        if (!okHola) respondidos.delete(id);
+        if (okHola) programarInactividad(msg.from);
+        return;
+    }
+
+    if (esperaEncuesta.has(msg.from)) {
+        const n = extraerCalificacion(texto);
+        respondidos.add(id);
+        if (n == null) {
+            console.log('if -> encuesta, pide 1-5');
+            const okE = await enviar(msg.from, RESPUESTAS.encuesta);
+            if (!okE) respondidos.delete(id);
+            if (okE) programarInactividad(msg.from);
+            return;
+        }
+        esperaEncuesta.delete(msg.from);
+        romperCiclo(msg.from);
+        console.log(`Encuesta ${n}/5: ${msg.from}`);
+        notificaciones.avisar(`⭐ Calificación del servicio: ${n}/5\nWhatsApp: ${msg.from}`).catch(
+            () => {}
+        );
+        const okE = await enviar(msg.from, textoEncuestaCerrada(n));
+        if (!okE) respondidos.delete(id);
+        cancelarInactividad(msg.from);
+        return;
+    }
+
+    // --- Gracias ---
+    if (esperaGracias.has(msg.from)) {
+        const paso = esperaGracias.get(msg.from);
+        esperaGracias.delete(msg.from);
+        let respuestaGracias = null;
+        if (paso === 'aclarar') {
+            if (esIntentoTerminar(texto) || (esAgradecimiento(texto) && !restoTrasGracias(texto))) {
+                console.log('if -> gracias era para terminar');
+                respuestaGracias = iniciarEncuesta(msg.from);
+            } else if (esIntentoContinuar(texto) || esConfirmacionContinuar(texto)) {
+                console.log('if -> gracias era para continuar');
+                respuestaGracias = textoContinuarCiclo();
+            }
+        } else if (paso === 'satisfaccion') {
+            if (texto === 'no') {
+                console.log('if -> no satisfecho, asesor');
+                esperaAsesor.add(msg.from);
+                respuestaGracias =
+                    '✨ Lamentamos no haberte ayudado del todo.\n\n' +
+                    '¿Gustas hablar con un asesor?\n' +
+                    'Escribe *SI* o *NO*.';
+            } else if (esConfirmacionContinuar(texto) || esAgradecimiento(texto)) {
+                console.log('if -> satisfecho, cierra ciclo');
+                romperCiclo(msg.from);
+                respuestaGracias = MENSAJE_SATISFECHO;
+            } else {
+                esperaGracias.set(msg.from, 'satisfaccion');
+                respuestaGracias = RESPUESTAS.satisfaccion;
+            }
+        }
+        if (respuestaGracias) {
+            respondidos.add(id);
+            const okG = await enviar(msg.from, respuestaGracias);
+            if (!okG) respondidos.delete(id);
+            if (okG && respuestaGracias === MENSAJE_SATISFECHO) {
+                cancelarInactividad(msg.from);
+            } else if (okG) {
+                programarInactividad(msg.from);
+            }
+            return;
+        }
+    }
+
+    if (esAgradecimiento(texto)) {
+        esperaCierre.delete(msg.from);
+        cancelarInactividad(msg.from);
+        const resto = restoTrasGracias(texto);
+        let respuestaGracias;
+        if (esCierrePorGracias(texto) || esCierrePorGracias(resto)) {
+            console.log('if -> gracias de finalizado');
+            respuestaGracias = iniciarEncuesta(msg.from);
+        } else {
+            console.log('if -> gracias');
+            esperaGracias.set(msg.from, 'aclarar');
+            respuestaGracias = RESPUESTAS.graciasAclarar;
+        }
+        respondidos.add(id);
+        const okG = await enviar(msg.from, respuestaGracias);
+        if (!okG) respondidos.delete(id);
+        if (okG) programarInactividad(msg.from);
+        return;
+    }
+
+    // --- Tiempo de espera / ticket: ¿algo más o cerrar? ---
     let respuesta = null;
+    if (esperaCierre.has(msg.from)) {
+        esperaCierre.delete(msg.from);
+        cancelarInactividad(msg.from);
+        if (texto === 'no' || esIntentoTerminar(texto)) {
+            respondidos.add(id);
+            console.log(`Ticket a encuesta: ${msg.from}`);
+            const okNo = await enviar(msg.from, iniciarEncuesta(msg.from));
+            if (!okNo) respondidos.delete(id);
+            if (okNo) programarInactividad(msg.from);
+            return;
+        }
+        if (esConfirmacionContinuar(texto) || esIntentoContinuar(texto)) {
+            romperCiclo(msg.from);
+            respondidos.add(id);
+            console.log(`Continúa tras cierre: ${msg.from}`);
+            const okSi = await enviar(msg.from, textoContinuarCiclo());
+            if (!okSi) respondidos.delete(id);
+            if (okSi) programarInactividad(msg.from);
+            return;
+        }
+    }
     if (esSalir(texto)) {
         romperCiclo(msg.from);
         console.log('if -> salir al menu');
@@ -330,13 +916,16 @@ async function responder(msg) {
         respondidos.add(id);
         const ok = await enviar(msg.from, respuesta);
         if (!ok) respondidos.delete(id);
+        if (ok) programarInactividad(msg.from);
         return;
     }
     const enProceso =
         asesor.tieneSesion(msg.from) ||
         citas.tieneSesion(msg.from) ||
         esperaAsesor.has(msg.from) ||
-        esperaCitaCotizacion.has(msg.from);
+        esperaCitaCotizacion.has(msg.from) ||
+        esperaGracias.has(msg.from) ||
+        esperaEncuesta.has(msg.from);
     if (texto === 'cancelar' && enProceso && !citas.enModoCancelar(msg.from)) {
         romperCiclo(msg.from);
         console.log('if -> cancelar al menu');
@@ -344,7 +933,16 @@ async function responder(msg) {
         respondidos.add(id);
         const okSalir = await enviar(msg.from, respuesta);
         if (!okSalir) respondidos.delete(id);
+        if (okSalir) programarInactividad(msg.from);
         return;
+    }
+    if (esComandoBoletin(texto)) {
+        if (notificaciones.esAdmin(msg.from)) {
+            respondidos.add(id);
+            console.log('Admin: enviar info (boletín)');
+            await mandarBoletinAdmin(msg.from);
+            return;
+        }
     }
     if (citas.quiereAgendaAdmin(texto)) {
         if (notificaciones.esAdmin(msg.from)) {
@@ -358,6 +956,7 @@ async function responder(msg) {
         console.log(`Respondiendo a ${msg.from} | texto="${msg.body}" | normalizado="${texto}"`);
         const ok = await enviar(msg.from, respuesta);
         if (!ok) respondidos.delete(id);
+        if (ok) programarInactividad(msg.from);
         return;
     }
     if (asesor.tieneSesion(msg.from)) {
@@ -368,7 +967,7 @@ async function responder(msg) {
     }
     if (!respuesta && esperaAsesor.has(msg.from)) {
         esperaAsesor.delete(msg.from);
-        if (texto === 'si' || texto === 'ok' || texto.includes('asesor')) {
+        if (esConfirmacionContinuar(texto) || texto.includes('asesor')) {
             console.log('if -> asesor desde fuera de menu');
             respuesta = asesor.iniciar(msg.from);
         } else if (texto === 'no') {
@@ -377,7 +976,7 @@ async function responder(msg) {
     }
     if (!respuesta && esperaCitaCotizacion.has(msg.from)) {
         esperaCitaCotizacion.delete(msg.from);
-        if (texto === 'si' || texto === 'ok' || texto.includes('agendar')) {
+        if (esConfirmacionContinuar(texto) || texto.includes('agendar')) {
             console.log('if -> cita desde cotizacion');
             respuesta = citas.iniciar(msg.from);
         } else if (texto === 'no') {
@@ -385,6 +984,7 @@ async function responder(msg) {
         }
     }
     if (!respuesta) {
+        // --- Cancelar / agendar / reagendar ---
         respuesta = citas.cancelarPorFolio(msg.from, texto);
     }
     if (!respuesta) {
@@ -423,13 +1023,28 @@ async function responder(msg) {
         }
     }
 
+    if (!respuesta) {
+        console.log('if -> limitado (sin respuesta)');
+        respuesta = RESPUESTAS.limitado;
+        esperaAsesor.add(msg.from);
+    }
+
     respondidos.add(id);
     console.log(`Respondiendo a ${msg.from} | texto="${msg.body}" | normalizado="${texto}"`);
 
+    respuesta = conPreguntaTicket(msg.from, respuesta);
+
     const ok = await enviar(msg.from, respuesta);
     if (!ok) respondidos.delete(id);
-    if (ok && asesor.consumirPausaPendiente(msg.from)) {
-        pausarChat(msg.from, 'solicitud asesor');
+    if (
+        ok &&
+        (respuesta === MENSAJE_SATISFECHO ||
+            respuesta === MENSAJE_TICKET_CERRADO ||
+            (typeof respuesta === 'string' && respuesta.includes('Calificó el servicio')))
+    ) {
+        cancelarInactividad(msg.from);
+    } else if (ok) {
+        programarInactividad(msg.from);
     }
 }
 
@@ -485,8 +1100,10 @@ client.on('ready', () => {
     console.log('Tabla citas.db (id | name | hora | dia):');
     console.table(db.listarFilas());
     console.log(`Recordatorio de citas: ${CITAS_RECORDATORIO} min antes`);
-    console.log('Admin: *hola que tal* pausa ese chat. Lo que escribas después NO reactiva el bot.');
-    console.log('Cuando termines: *quedo al pendiente* (o *listo*) para reactivar solo ese chat.\n');
+    console.log(`Cierre por inactividad: ${INACTIVIDAD_MS / 60000} min. Luego pregunta si desean continuar (${CIERRE_ESPERA_MS / 60000} min).`);
+    console.log('Admin: *agregar info* en un chat lo mete a la lista. *ver lista* la muestra. *enviar info* manda el boletín SOLO a esa lista.');
+    console.log('Admin: *hola que tal* pausa SOLO el chat donde lo escribes. Los demás chats siguen con el bot.');
+    console.log('Cuando termines: *quedo pendiente de mi parte es todo* para reactivar solo ese chat.\n');
     citas.iniciarRecordatorios(enviar);
     notificaciones.iniciar({ enviar, client }).catch((err) => {
         console.error('No se pudieron iniciar las notificaciones:', err.message);

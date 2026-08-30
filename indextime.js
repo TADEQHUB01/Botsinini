@@ -1,8 +1,9 @@
 const ZONA = 'America/Mexico_City';
 const APERTURA_MIN = 9 * 60;
 const CIERRE_MIN = 18 * 60;
-const CITAS_RECORDATORIO = 10;
-const MINUTOS_ANTICIPACION = 30;
+// --- Tiempo de espera (citas) ---
+const CITAS_RECORDATORIO = 10; // minutos antes de avisar
+const MINUTOS_ANTICIPACION = 30; // no agendar más cerca que esto
 function partesAhora() {
     const fmt = new Intl.DateTimeFormat('en-US', {
         timeZone: ZONA,
