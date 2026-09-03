@@ -188,6 +188,11 @@ function esFechaHoraPasada(iso, hhmm) {
     return minutosHastaCita(iso, hhmm) < MINUTOS_ANTICIPACION;
 }
 
+/** La hora de la cita ya ocurrió (para cerrar como concluida). */
+function citaYaPaso(iso, hhmm) {
+    return minutosHastaCita(iso, hhmm) < 0;
+}
+
 function minutosHastaCita(fechaISO, hhmm) {
     const hoy = fechaHoyISO();
     const citaMin = horaAMinutos(hhmm);
@@ -220,6 +225,7 @@ module.exports = {
     esHoraAtencion,
     horasDisponibles,
     esFechaHoraPasada,
+    citaYaPaso,
     CITAS_RECORDATORIO,
     MINUTOS_ANTICIPACION,
     minutosHastaCita,

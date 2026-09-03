@@ -1,4 +1,9 @@
 node_modules/
 *.db
 .env
+.db_master.key
+data/credentials.enc
+data/codigos_vinculacion.json
+pm2-apps/
+.baileys_auth/
 Botsinibananini/

@@ -7,6 +7,7 @@ const { getTime, mensajeEstadoHorario, CITAS_RECORDATORIO } = require('./indexti
 const db = require('./db');
 const citas = require('./citas');
 const stock = require('./stock');
+const menusBot = require('./menus_bot');
 const notificaciones = require('./notificaciones');
 const asesor = require('./datos_solicitud_asesor');
 const listaInfo = require('./lista_info');
@@ -15,100 +16,42 @@ const phones = require('./phones');
 const lineasAdmin = require('./lineas_admin');
 const tickets = require('./tickets');
 const ticketsAdmin = require('./ticketsadmin');
+const comandosAdmin = require('./comandos_admin');
+const checkbots = require('./checkbots');
 const exclusivos = require('./telefonosexclusivos');
 const fambot = require('./fambot');
 const telfam = require('./telfambot');
+const clientesbot = require('./clientesbot');
+const pagos = require('./pagos');
 
 function textoStock() {
-    return Object.values(stock)
-        .map((p) => `• ${p.nombre}: ${p.descripcion} — $${p.precio}`)
-        .join('\n');
+    return menusBot.textoStock();
 }
 
 function textoProducto(p) {
-    return (
-        `✨ ${p.nombre}\n` +
-        `${p.descripcion}\n` +
-        `Precio de referencia: $${p.precio}\n\n` +
-        '¿Te gustaría agendar una cita para cotizar? Escribe *SI* o *cotizar*.'
-    );
+    return menusBot.textoProducto(p);
 }
 
 function buscarProducto(t) {
-    if (t.includes('sitio web') || t.includes('pagina web') || t.includes('pagina')) {
-        return stock['3'];
-    }
-    if (t.includes('chatbot')) return stock['2'];
-    if (t.includes('automatizacion') || t.includes('automatizar')) return stock['1'];
-    return Object.values(stock).find((p) => t.includes(normalizar(p.nombre)));
+    return menusBot.buscarProducto(t);
 }
 
-const MENU =
-    '✨ Hola, soy el chatbot de Ajustech. ¿En qué puedo ayudarte?\n\n' +
-    'Escribe el número o la palabra:\n' +
-    '1️⃣ 🛠️ Servicios\n' +
-    '2️⃣ 💲 Precios\n' +
-    '3️⃣ 🕰️ Horario\n' +
-    '4️⃣ 📞 Contacto\n' +
-    '5️⃣ 📅 Agendar cita\n' +
-    '6️⃣ 📅 Cancelar cita\n' +
-    '7️⃣ 📅 Reagendar cita\n\n' +
-    'Si te equivocaste, escribe *salir* para volver al menú.';
-
-const RESPUESTAS = {
-    descripcion:
-        '✨ Ajustech es una empresa de tecnología.\n\n' +
-        'Desarrollamos:\n' +
-        '• Sitios web\n' +
-        '• Chatbots\n' +
-        '• Automatizaciones para tu negocio\n\n' +
-        'Dime qué necesitas y te orientamos.',
-    servicios:
-        '✨ En Ajustech desarrollamos sitios web, chatbots y automatizaciones.\n\n' +
-        textoStock() +
-        '\n\nDime qué necesitas y te orientamos.',
-    cotizacion:
-        '✨ ¿Te gustaría agendar una cita para realizar una cotización?\n\n' +
-        'Escribe *SI* para agendar o *NO* para continuar en el chat.',
-    precios:
-        '💰 *Precios de referencia Ajustech*\n\n' +
-        '🤖 *Chatbot*\n' +
-        '💵 Configuración: *$2000 MXN*\n' +
-        '💸 Renta mensual: *$600 MXN*\n' +
-        '🔥 ¡No pierdas más clientes!\n\n' +
-        '🌐 *Sitio web*\n' +
-        '💵 Desde *$3,500 MXN*\n\n' +
-        '⚙️ *Automatización*\n' +
-        '💵 *$3,500 MXN*\n\n' +
-        '📌 El costo final depende del proyecto.\n' +
-        'Escribe *cotizar* para agendar una cotización.',
-    horario:
-        '✨ Nuestro horario de atención es de lunes a viernes, de 9:00 a 18:00 (hora de México).',
-    contacto:
-        '✨ Puedes escribirnos por este chat o dejar tu nombre y correo. Un asesor de Ajustech te contactará.',
-    limitado:
-        '✨ Esa opción no está en el menú.\n\n' +
-        'Escribe *menú* para ver las opciones, o *SI* para hablar con un asesor.',
-    asesor:
-        '✨ Claro, te contactamos con un asesor.\n\n' +
-        'Dime tu nombre y luego una breve descripción de lo que necesitas.',
-    graciasAclarar:
-        '✨ Con gusto.\n\n' +
-        '¿Ese *gracias* era para terminar, o gustas continuar con alguna tarea?\n' +
-        'Escribe *OK* o *SI* para seguir, o *NO* si ya era todo.',
-    satisfaccion:
-        '✨ Perfecto.\n\n' +
-        '¿Quedaste satisfecho con la atención?\n' +
-        'Escribe *SI* o *NO*.',
-    encuesta:
-        '✨ ¿Qué calificación le da al servicio?\n' +
-        'Del *1* al *5* (5 es excelente).'
-};
+const MENU = menusBot.menu();
+const RESPUESTAS = menusBot.respuestas();
+const BOLETIN = menusBot.boletin();
 
 function rutaChrome() {
     const instalados = [
+        process.env.CHROME_PATH,
+        process.env.PUPPETEER_EXECUTABLE_PATH,
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/google-chrome',
         'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-        process.env.LOCALAPPDATA + '\\Google\\Chrome\\Application\\chrome.exe',
+        process.env.LOCALAPPDATA
+            ? process.env.LOCALAPPDATA + '\\Google\\Chrome\\Application\\chrome.exe'
+            : '',
         'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
         'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
         'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
@@ -150,15 +93,6 @@ const MENSAJE_TICKET =
 
 const MENSAJE_TICKET_CERRADO =
     '✨ Ticket cerrado. Cuando necesites algo, escribe *hola*.';
-
-// --- Boletín admin: *enviar info* ---
-const BOLETIN =
-    '✨ Aprovecha nuestros precios.\n\n' +
-    'Configuración de chatbot: *$2,000 MXN*\n' +
-    '(ahora da pena cobrarlo)\n' +
-    'Renta mensual: *$600 MXN*\n\n' +
-    'Sitios web se cotizan por separado.\n' +
-    'Pide un *asesor* para obtener una cotización.';
 
 const respondidos = new Set();
 const esperaCitaCotizacion = new Set();
@@ -442,14 +376,7 @@ function conEstadoHorario(texto) {
 }
 
 function esConfirmacionContinuar(t) {
-    return (
-        t === 'si' ||
-        t === 'ok' ||
-        t === 'okey' ||
-        t === 'okay' ||
-        t === 'vale' ||
-        t === 'simon'
-    );
+    return menusBot.esAfirmacion(t);
 }
 
 // --- Tiempo de espera: si no escriben, pregunta y cierra ---
@@ -524,7 +451,7 @@ function iniciarEncuesta(from) {
 function debePreguntarTicket(from, respuesta) {
     if (!from || !respuesta) return false;
     if (estaPausado(from)) return false;
-    if (citas.tieneSesion(from) || asesor.tieneSesion(from)) return false;
+    if (citas.tieneSesion(from) || asesor.tieneSesion(from) || clientesbot.tieneSesion(from) || pagos.tieneSesion(from)) return false;
     if (esperaAsesor.has(from) || esperaCitaCotizacion.has(from)) return false;
     if (esperaGracias.has(from) || esperaCierre.has(from) || esperaEncuesta.has(from)) {
         return false;
@@ -618,9 +545,7 @@ function esIntentoContinuar(t) {
 
 function esIntentoTerminar(t) {
     return (
-        t === 'no' ||
-        t.startsWith('no ') ||
-        t.startsWith('no,') ||
+        menusBot.esNegacion(t) ||
         t === 'terminar' ||
         t === 'cerrar' ||
         t.includes('cerrar') ||
@@ -651,6 +576,8 @@ function esSalir(t) {
 function romperCiclo(from) {
     asesor.cerrarSesion(from);
     citas.cerrarSesion(from);
+    clientesbot.cerrarSesion(from);
+    pagos.cerrarSesion(from);
     esperaAsesor.delete(from);
     esperaCitaCotizacion.delete(from);
     esperaCierre.delete(from);
@@ -863,6 +790,14 @@ async function resolverConfirmacionCierre(texto, destinos) {
 function elegirRespuesta(texto) {
     const t = normalizar(texto);
 
+    if (menusBot.menuPorProducto()) {
+        const prodMenu = menusBot.productoPorOpcion(t) || buscarProducto(t);
+        if (prodMenu) {
+            console.log('if -> producto', prodMenu.nombre);
+            return textoProducto(prodMenu);
+        }
+    }
+
     if (esOpcion(t, 1) || t.includes('servicio')) {
         console.log('if -> servicios');
         return RESPUESTAS.servicios;
@@ -893,22 +828,31 @@ function elegirRespuesta(texto) {
     ) {
         console.log('if -> asesor/contacto');
         return RESPUESTAS.asesor;
+    } else if (menusBot.esDemo() && buscarProducto(t)) {
+        const prod = buscarProducto(t);
+        console.log('if -> producto', prod && prod.nombre);
+        return textoProducto(prod);
+    } else if (menusBot.esDemo() && menusBot.esPreguntaMarca(t)) {
+        console.log('if -> descripcion');
+        return RESPUESTAS.descripcion;
     } else if (
-        t.includes('sitio web') ||
-        t.includes('pagina web') ||
-        t.includes('chatbot') ||
-        t.includes('automatizacion')
+        !menusBot.esDemo() &&
+        (t.includes('sitio web') ||
+            t.includes('pagina web') ||
+            t.includes('chatbot') ||
+            t.includes('automatizacion'))
     ) {
         const prod = buscarProducto(t);
         console.log('if -> producto', prod && prod.nombre);
         return prod ? textoProducto(prod) : RESPUESTAS.servicios;
     } else if (
-        t.includes('que ofrecen') ||
-        t.includes('quienes son') ||
-        t.includes('quien eres') ||
-        t.includes('que es ajustech') ||
-        t.includes('de que se trata') ||
-        t.includes('a que se dedica')
+        !menusBot.esDemo() &&
+        (t.includes('que ofrecen') ||
+            t.includes('quienes son') ||
+            t.includes('quien eres') ||
+            t.includes('que es ajustech') ||
+            t.includes('de que se trata') ||
+            t.includes('a que se dedica'))
     ) {
         console.log('if -> descripcion');
         return RESPUESTAS.descripcion;
@@ -1033,6 +977,71 @@ async function mandarBoletinAdmin(reporteA) {
     }
 }
 
+async function enviarAlAdmin(texto) {
+    const destinos = [
+        notificaciones.chatAdmin(),
+        notificaciones.destino()
+    ].filter(Boolean);
+    const vistos = new Set();
+    for (const d of destinos) {
+        if (vistos.has(d)) continue;
+        vistos.add(d);
+        const ok = await enviar(d, texto, { forzar: true });
+        if (ok) {
+            console.log('Mensaje al chat admin:', d);
+            return true;
+        }
+    }
+    return notificaciones.avisar(texto);
+}
+
+async function manejarDarAltasAdmin(texto, _destino, id) {
+    respondidos.add(id);
+    const propio = client.info?.wid?.user || '';
+    if (
+        !notificaciones.esAdminPrincipal(propio) &&
+        !notificaciones.esAdminPrincipal(_destino)
+    ) {
+        await enviarAlAdmin('Solo el admin principal puede gestionar altas.');
+        return;
+    }
+    const paso = checkbots.tomarPaso(texto);
+    if (paso.tipo === 'ninguno') {
+        respondidos.delete(id);
+        return;
+    }
+    if (paso.tipo === 'apagar') {
+        const out = await checkbots.apagarProcesosAlta(paso.id);
+        const ok = await enviarAlAdmin(out);
+        if (!ok) respondidos.delete(id);
+        return;
+    }
+    if (paso.tipo === 'pregunta' || paso.tipo === 'texto') {
+        const ok = await enviarAlAdmin(paso.texto);
+        if (!ok) respondidos.delete(id);
+        return;
+    }
+    if (paso.tipo === 'generar') {
+        const ok1 = await enviarAlAdmin(
+            `✨ Número *${paso.pairPhone}* recibido.\n` +
+                `Generando código de *${paso.id}*… te lo mando a este chat.\n\n` +
+                'Tarda ~30–90 s. Si se renueva (~3 min), te llega el nuevo solo.\n' +
+                `Cancelar: *apagar altas ${paso.id}*`
+        );
+        if (!ok1) respondidos.delete(id);
+        void checkbots
+            .generarConNumero(paso.id, paso.pairPhone, paso.label)
+            .then(async (out) => {
+                const ok2 = await enviarAlAdmin(out);
+                const info = checkbots.leerCodigos()[paso.id];
+                if (ok2 && info?.code) checkbots.marcarEnviado(paso.id, info.code);
+            })
+            .catch((err) =>
+                enviarAlAdmin(`⚠️ No se pudo generar el código de *${paso.id}*.\n${err.message}`)
+            );
+    }
+}
+
 async function responder(msg) {
     const id = idMensaje(msg);
     if (respondidos.has(id)) return;
@@ -1075,6 +1084,88 @@ async function responder(msg) {
         // Confirmación: ¿cierro ticket de X con folio Y?
         if (destinosMsg.size && (await resolverConfirmacionCierre(texto, destinosMsg))) {
             respondidos.add(id);
+            return;
+        }
+
+        const clavePago = [msg.from, dest, notificaciones.destino()].find(
+            (x) => x && pagos.tieneSesion(x)
+        );
+        if (clavePago) {
+            respondidos.add(id);
+            const out = pagos.manejar(clavePago, msg.body);
+            if (out) {
+                const okP = await enviar(notificaciones.destino() || msg.from, out, { forzar: true });
+                if (!okP) respondidos.delete(id);
+            }
+            return;
+        }
+
+        if (comandosAdmin.quiereVerComandos(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdminPrincipal(propio) && !notificaciones.esAdminPrincipal(msg.from)) {
+                await enviar(
+                    notificaciones.destino() || msg.from,
+                    'Solo el admin principal puede ver los comandos.',
+                    { forzar: true }
+                );
+                return;
+            }
+            console.log('Admin principal: ver comandos (fromMe)');
+            const okCmd = await enviar(
+                notificaciones.destino() || msg.from,
+                comandosAdmin.checkComandos(propio || msg.from),
+                { forzar: true }
+            );
+            if (!okCmd) respondidos.delete(id);
+            return;
+        }
+
+        if (checkbots.debeInterceptar(texto)) {
+            console.log('Admin principal: dar altas (fromMe)', texto);
+            await manejarDarAltasAdmin(texto, notificaciones.chatAdmin(), id);
+            return;
+        }
+
+        if (clientesbot.quiereVerClientes(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdminPrincipal(propio) && !notificaciones.esAdminPrincipal(msg.from)) {
+                await enviar(
+                    notificaciones.destino() || msg.from,
+                    'Solo el admin principal puede ver clientes.',
+                    { forzar: true }
+                );
+                return;
+            }
+            const okC = await enviar(
+                notificaciones.destino() || msg.from,
+                clientesbot.textoListaAdmin(),
+                { forzar: true }
+            );
+            if (!okC) respondidos.delete(id);
+            return;
+        }
+
+        if (pagos.quiereVerPagos(texto) || pagos.quiereRegistrarPagos(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdminPrincipal(propio) && !notificaciones.esAdminPrincipal(msg.from)) {
+                await enviar(
+                    notificaciones.destino() || msg.from,
+                    'Solo el admin principal puede ver o registrar pagos.',
+                    { forzar: true }
+                );
+                return;
+            }
+            const destPago = notificaciones.destino() || msg.from;
+            if (pagos.quiereRegistrarPagos(texto)) {
+                const okP = await enviar(destPago, pagos.iniciar(destPago), { forzar: true });
+                if (!okP) respondidos.delete(id);
+                return;
+            }
+            const okP = await enviar(destPago, pagos.textoListaPagos(), { forzar: true });
+            if (!okP) respondidos.delete(id);
             return;
         }
 
@@ -1451,7 +1542,9 @@ async function responder(msg) {
         console.log(`Silencio, admin atiende: ${msg.from}`);
         return;
     }
-    if (texto.includes('chatbot de ajustech')) return;
+    if (menusBot.esDemo()) {
+        if (menusBot.esEcoPropio(texto)) return;
+    } else if (texto.includes('chatbot de ajustech')) return;
 
     if (esSaludoInicio(texto)) {
         romperCiclo(msg.from);
@@ -1585,6 +1678,8 @@ async function responder(msg) {
     const enProceso =
         asesor.tieneSesion(msg.from) ||
         citas.tieneSesion(msg.from) ||
+        clientesbot.tieneSesion(msg.from) ||
+        pagos.tieneSesion(msg.from) ||
         esperaAsesor.has(msg.from) ||
         esperaCitaCotizacion.has(msg.from) ||
         esperaGracias.has(msg.from) ||
@@ -1606,6 +1701,48 @@ async function responder(msg) {
             await mandarBoletinAdmin(msg.from);
             return;
         }
+    }
+    if (comandosAdmin.quiereVerComandos(texto)) {
+        respondidos.add(id);
+        if (!notificaciones.esAdminPrincipal(msg.from)) {
+            const okDen = await enviar(
+                msg.from,
+                'Solo el admin principal puede ver los comandos.'
+            );
+            if (!okDen) respondidos.delete(id);
+            return;
+        }
+        console.log('Admin principal: ver comandos');
+        const okCmd = await enviar(msg.from, comandosAdmin.checkComandos(msg.from));
+        if (!okCmd) respondidos.delete(id);
+        return;
+    }
+    if (
+        checkbots.debeInterceptar(texto) &&
+        notificaciones.esAdminPrincipal(msg.from)
+    ) {
+        console.log('Admin principal: dar altas', texto);
+        await manejarDarAltasAdmin(texto, notificaciones.chatAdmin(), id);
+        return;
+    }
+    if (clientesbot.quiereVerClientes(texto) && notificaciones.esAdminPrincipal(msg.from)) {
+        respondidos.add(id);
+        const okC = await enviar(msg.from, clientesbot.textoListaAdmin());
+        if (!okC) respondidos.delete(id);
+        return;
+    }
+    if (pagos.quiereRegistrarPagos(texto) && notificaciones.esAdminPrincipal(msg.from)) {
+        respondidos.add(id);
+        const okP = await enviar(msg.from, pagos.iniciar(msg.from));
+        if (!okP) respondidos.delete(id);
+        if (okP) programarInactividad(msg.from);
+        return;
+    }
+    if (pagos.quiereVerPagos(texto) && notificaciones.esAdminPrincipal(msg.from)) {
+        respondidos.add(id);
+        const okP = await enviar(msg.from, pagos.textoListaPagos());
+        if (!okP) respondidos.delete(id);
+        return;
     }
     if (exclusivos.quiereVerExclusivos(texto) && notificaciones.esAdmin(msg.from)) {
         respondidos.add(id);
@@ -1791,6 +1928,12 @@ async function responder(msg) {
     if (!respuesta && citas.tieneSesion(msg.from)) {
         respuesta = citas.manejar(msg.from, msg.body);
     }
+    if (!respuesta && clientesbot.tieneSesion(msg.from)) {
+        respuesta = clientesbot.manejar(msg.from, msg.body);
+    }
+    if (!respuesta && pagos.tieneSesion(msg.from)) {
+        respuesta = pagos.manejar(msg.from, msg.body);
+    }
     if (!respuesta && esperaAsesor.has(msg.from)) {
         esperaAsesor.delete(msg.from);
         if (esConfirmacionContinuar(texto) || texto.includes('asesor')) {
@@ -1799,7 +1942,7 @@ async function responder(msg) {
         } else if (esSaludoInicio(texto) || texto === 'menu') {
             console.log('if -> menu desde fuera de opciones');
             respuesta = textoMenu();
-        } else if (texto === 'no') {
+        } else if (menusBot.esNegacion(texto)) {
             respuesta = 'De acuerdo. Escribe *menú* para ver las opciones, o *SI* para un asesor.';
         }
     }
@@ -1808,7 +1951,7 @@ async function responder(msg) {
         if (esConfirmacionContinuar(texto) || texto.includes('agendar')) {
             console.log('if -> cita desde cotizacion');
             respuesta = citas.iniciar(msg.from);
-        } else if (texto === 'no') {
+        } else if (menusBot.esNegacion(texto)) {
             respuesta = 'De acuerdo. Escribe *menú* si necesitas otra cosa.';
         }
     }
@@ -1825,8 +1968,11 @@ async function responder(msg) {
             respuesta = citas.iniciarReagendar(msg.from);
         } else if (citas.quiereAgendar(texto)) {
             respuesta = citas.iniciar(msg.from);
+        } else if (!menusBot.esDemo() && clientesbot.quiereYaSoyCliente(texto)) {
+            console.log('if -> ya soy cliente');
+            respuesta = clientesbot.iniciar(msg.from);
         } else if (
-            esOpcion(texto, 4) ||
+            (!menusBot.menuPorProducto() && esOpcion(texto, 4)) ||
             texto.includes('contacto') ||
             texto.includes('asesor')
         ) {
@@ -1837,7 +1983,16 @@ async function responder(msg) {
             if (respuesta === RESPUESTAS.limitado) {
                 esperaAsesor.add(msg.from);
             }
-            if (
+            if (menusBot.esDemo()) {
+                if (
+                    texto.includes('cotizacion') ||
+                    texto.includes('cotizar') ||
+                    buscarProducto(texto) ||
+                    menusBot.productoPorOpcion(texto)
+                ) {
+                    esperaCitaCotizacion.add(msg.from);
+                }
+            } else if (
                 texto.includes('cotizacion') ||
                 texto.includes('cotizar') ||
                 texto.includes('sitio web') ||
@@ -1888,11 +2043,16 @@ async function responder(msg) {
 console.log('========== VINCULACIÓN WHATSAPP ==========');
 console.log('Iniciando el bot...');
 if (chromePath) {
-    const nombre = chromePath.toLowerCase().includes('msedge')
-        ? 'Edge'
-        : chromePath.toLowerCase().includes('.cache\\puppeteer')
-          ? 'Chromium de Puppeteer'
-          : 'Google Chrome';
+    const nombre = !chromePath
+        ? 'desconocido'
+        : /chromium/i.test(chromePath)
+          ? 'Chromium'
+          : chromePath.toLowerCase().includes('msedge')
+            ? 'Edge'
+            : chromePath.toLowerCase().includes('.cache\\puppeteer') ||
+                chromePath.toLowerCase().includes('.cache/puppeteer')
+              ? 'Chromium de Puppeteer'
+              : 'Google Chrome';
     console.log('[vinculacion] Navegador:', nombre);
     console.log('[vinculacion] Ruta:', chromePath);
 }
@@ -1902,7 +2062,8 @@ const CLIENT_ID = linea.id;
 const AUTH_PATH = phones.AUTH_ROOT;
 phones.migrarSesionLegacy('bot1');
 const sesionExiste = phones.sesionExiste(CLIENT_ID);
-const pairPhone = linea.pairPhone || credentials.pairPhone();
+const pairPhone =
+    linea.pairPhone || (CLIENT_ID === 'bot1' ? credentials.pairPhone() : '');
 const forzarCodigo =
     process.env.WA_PAIRING === '1' ||
     process.env.WA_PAIRING === 'true' ||
@@ -2021,6 +2182,17 @@ client.on('code', (code) => {
     console.log('  WhatsApp > Dispositivos vinculados > Vincular con número de teléfono');
     console.log(`  Escribe: ${bonito}`);
     console.log('[vinculacion] El código se renueva solo cada ~3 min si no lo usas.\n');
+    try {
+        checkbots.guardarCodigo({
+            id: CLIENT_ID,
+            code: bonito,
+            crudo: String(code || ''),
+            pairPhone,
+            label: linea.label
+        });
+    } catch (err) {
+        console.warn('[vinculacion] No se guardó el código:', err.message);
+    }
 });
 
 client.on('loading_screen', (percent, message) => {
@@ -2049,7 +2221,11 @@ client.on('ready', () => {
     console.log(`[vinculacion][${CLIENT_ID}] Método: ${usarCodigoEmparejamiento ? 'código de emparejamiento' : 'sesión/QR'}`);
     console.log('Hora México:', getTime());
     console.log(mensajeEstadoHorario());
-    console.log('Menú: 1 Servicios | 2 Precios | 3 Horario | 4 Contacto | 5 Agendar | 6 Cancelar | 7 Reagendar');
+    console.log(
+        menusBot.esDemo()
+            ? `Menú demo: ${menusBot.resumen()}`
+            : 'Menú: 1 Servicios | 2 Precios | 3 Horario | 4 Contacto | 5 Agendar | 6 Cancelar | 7 Reagendar'
+    );
     console.log('Tablas por bot (citas/tickets separados):');
     console.table(db.resumenTablasBots());
     console.log('Citas agendadas en DB:', db.totalCitas(), `(${db.tablaCitas()})`);
@@ -2059,20 +2235,27 @@ client.on('ready', () => {
     console.table(db.listarFilas());
     console.log(`Recordatorio de citas: ${CITAS_RECORDATORIO} min antes`);
     console.log(`Cierre por inactividad: ${INACTIVIDAD_MS / 60000} min. Luego pregunta si desean continuar (${CIERRE_ESPERA_MS / 60000} min).`);
+    console.log('Admin: *comandos* / *ver comandos* = lista de comandos admin.');
     console.log('Admin: *bots* / *lineas* = ver prendidos/apagados. *prender bot2 52155... Sucursal* / *apagar bot2*.');
     console.log('Admin: *agregar info* en un chat lo mete a la lista. *ver lista* la muestra. *enviar info* manda el boletín SOLO a esa lista.');
     console.log('Admin: *exclusivos* = no entran al bot. *fam* / *familia* = bot familiar (telfambot).');
     console.log('Grupos: el bot ignora el chat; solo responde si lo *mencionan* (@).');
     console.log('Admin: *fam 55...* / *agregar fam* | *quitar fam 55...*');
-    console.log('Admin: *citas* / *agenda* = agendadas. *concluidas* / *estado citas* = las que ya concluyeron.');
-    console.log('Admin: *cancelar cita 5* / *cancelar citas 3 7* = cancelar por folio.');
+    console.log('Admin: *clientes* = tabla clientesbots (nombre, negocio, fecha de pago, pago anterior).');
+    console.log('Admin: *registrar pagos* = pide nombre, folio y teléfono. *pagos* = lista.');
+    console.log('Admin: *citas* / *agenda* = agendadas. *concluidas* / *estado citas* / *citas concluidas*.');
+    console.log('Admin: *cancelar cita 5* / *cancelar citas 3 7* / *cancelarcitas 1,2* / *cancelar folio 5*.');
     console.log('Admin: *tickets* = abiertos y cerrados (solo tú).');
     console.log('Admin: *cerrar folio 5* / *cerrarfolios 1 2 3* = cerrar por folio.');
     console.log('Admin: *hola que tal* (o cualquier mensaje tuyo) apaga el bot SOLO en ese chat.');
     console.log('Admin: al terminar *quedo pendiente de mi parte es todo* → te pregunta cerrar ticket (número + folio).');
     console.log('Admin: responde *SI cierro* | *NO solo reactivar* | *seguir*\n');
+    console.log('Admin: *dar altas* = elige bot2/bot3/bot4, te pide el teléfono y te manda el código a este chat.');
+    console.log('Admin: *apagar altas* = cierra emparejamiento (bot2–bot4). *apagar altas bot2*.');
     citas.iniciarRecordatorios(enviar);
-    notificaciones.iniciar({ enviar, client }).catch((err) => {
+    notificaciones.iniciar({ enviar, client }).then(() => {
+        if (CLIENT_ID === 'bot1') checkbots.iniciarWatcher({ enviar });
+    }).catch((err) => {
         console.error('No se pudieron iniciar las notificaciones:', err.message);
     });
 });

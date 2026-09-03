@@ -1,6 +1,7 @@
 const db = require('./db');
 const notificaciones = require('./notificaciones');
 const asesor = require('./datos_solicitud_asesor');
+const menusBot = require('./menus_bot');
 const {
     fechaHoyISO,
     formatearFecha,
@@ -390,7 +391,7 @@ function manejar(from, textoOriginal) {
     }
 
     if (sesion.paso === 'confirmacion_cancelar') {
-        if (t === 'si' || t === 'ok' || t === 'simon') {
+        if (menusBot.esAfirmacion(t)) {
             const result = db.cancelarCita(sesion.citaId, from);
             sesiones.delete(from);
             if (!result.ok) {
@@ -403,7 +404,7 @@ function manejar(from, textoOriginal) {
                 `${formatearFecha(result.cita.fecha)} a las ${result.cita.hora}.`
             );
         }
-        if (t === 'no') {
+        if (menusBot.esNegacion(t)) {
             sesiones.delete(from);
             return 'No se canceló. Escribe *menú* para ver opciones.';
         }
@@ -483,6 +484,13 @@ function manejar(from, textoOriginal) {
             );
         }
         sesion.paso = 'servicio';
+        if (menusBot.esDemo()) {
+            return (
+                '¿Qué servicio necesitas?\n' +
+                menusBot.textoOpcionesServicio() +
+                '\nO escribe el servicio.'
+            );
+        }
         return (
             '¿Qué servicio necesitas?\n' +
             '1. Sitio web\n' +
@@ -494,7 +502,12 @@ function manejar(from, textoOriginal) {
 
     if (sesion.paso === 'servicio') {
         let servicio = String(textoOriginal || '').trim();
-        if (t === '1' || t.includes('sitio web') || t.includes('pagina web') || t.includes('web')) {
+        if (menusBot.esDemo()) {
+            servicio = menusBot.resolverServicio(t, textoOriginal);
+            if (!servicio || servicio.length < 2) {
+                return menusBot.textoPideServicio();
+            }
+        } else if (t === '1' || t.includes('sitio web') || t.includes('pagina web') || t.includes('web')) {
             servicio = 'Sitio web';
         } else if (t === '2' || t.includes('chatbot')) {
             servicio = 'Chatbot';
@@ -502,7 +515,9 @@ function manejar(from, textoOriginal) {
             servicio = 'Automatización';
         }
         if (servicio.length < 2) {
-            return 'Escribe el servicio: web, chatbot o automatización.';
+            return menusBot.esDemo()
+                ? menusBot.textoPideServicio()
+                : 'Escribe el servicio: web, chatbot o automatización.';
         }
         sesion.datos.servicio = servicio;
         sesion.paso = 'confirmacion';
@@ -514,7 +529,7 @@ function manejar(from, textoOriginal) {
     }
 
     if (sesion.paso === 'confirmacion') {
-        if (t === 'si' || t === 'sí' || t === 'ok' || t === 'simon' || t === 'confirmar') {
+        if (menusBot.esAfirmacion(t) || t === 'confirmar') {
             if (sesion.modo === 'reagendar') {
                 const result = db.reagendarCita(sesion.citaId, from, {
                     fecha: sesion.datos.fecha,
@@ -551,7 +566,7 @@ function manejar(from, textoOriginal) {
                 'Para ver tus citas escribe *mis citas*.'
             );
         }
-        if (t === 'no') {
+        if (menusBot.esNegacion(t)) {
             sesiones.delete(from);
             return 'No se guardó la cita. Escribe *menú* para ver opciones.';
         }
@@ -567,7 +582,9 @@ function mensajeLimitadoCiclo(sesion) {
         nombre: 'Ahora necesito tu nombre.',
         fecha: 'Ahora necesito el día (hoy, mañana o dd/mm/aaaa).',
         hora: 'Ahora necesito la hora. Ejemplo: 15:00',
-        servicio: 'Ahora elige el servicio: 1 web, 2 chatbot o 3 automatización.',
+        servicio: menusBot.esDemo()
+            ? menusBot.textoPideServicio()
+            : 'Ahora elige el servicio: 1 web, 2 chatbot o 3 automatización.',
         confirmacion: 'Escribe *SI* para guardar o *NO* para salir.',
         elegir_folio: 'Escribe el número de folio. Ejemplo: 1',
         confirmacion_cancelar: 'Escribe *SI* para cancelar o *NO* para salir.'
@@ -610,6 +627,7 @@ function citasParaRecordar() {
 // Tiempo de espera: avisa N minutos antes de la cita.
 function iniciarRecordatorios(enviar) {
     const revisar = async () => {
+        db.marcarCitasConcluidasTodas();
         const lista = citasParaRecordar();
         for (const { cita, minutos } of lista) {
             const ok = await enviar(cita.telefono, mensajeRecordatorio(cita, minutos));

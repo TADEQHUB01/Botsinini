@@ -3,7 +3,7 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const credentials = require('./credentials');
 const { encrypt, decrypt, encryptDeterministic, isEncrypted } = require('./crypto_aes');
-const { esFechaHoraPasada } = require('./indextime');
+const { esFechaHoraPasada, citaYaPaso } = require('./indextime');
 
 /** Estados posibles de una cita */
 const ESTADO_CITAS = Object.freeze({
@@ -98,6 +98,64 @@ function sqlCrearTickets(nombre) {
     )`;
 }
 
+function sqlclientesbots() {
+    return `
+    CREATE TABLE IF NOT EXISTS clientesbots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telefono TEXT NOT NULL,
+        nombre TEXT NOT NULL DEFAULT '',
+        negocio TEXT NOT NULL DEFAULT '',
+        fecha_pago TEXT NOT NULL DEFAULT '',
+        pago_anterior TEXT NOT NULL DEFAULT '',
+        actualizadoEn TEXT NOT NULL DEFAULT ''
+    )`;
+}
+
+function asegurarClientesBots() {
+    sqlite.exec(sqlclientesbots());
+    const cols = columnasDe('clientesbots');
+    const extras = [
+        ['nombre', "TEXT NOT NULL DEFAULT ''"],
+        ['negocio', "TEXT NOT NULL DEFAULT ''"],
+        ['fecha_pago', "TEXT NOT NULL DEFAULT ''"],
+        ['pago_anterior', "TEXT NOT NULL DEFAULT ''"],
+        ['actualizadoEn', "TEXT NOT NULL DEFAULT ''"]
+    ];
+    for (const [name, def] of extras) {
+        if (!cols.includes(name)) {
+            sqlite.exec(`ALTER TABLE clientesbots ADD COLUMN ${name} ${def}`);
+        }
+    }
+}
+
+function sqlPagos() {
+    return `
+    CREATE TABLE IF NOT EXISTS pagos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        folio TEXT NOT NULL DEFAULT '',
+        telefono TEXT NOT NULL,
+        nombre TEXT NOT NULL DEFAULT '',
+        negocio TEXT NOT NULL DEFAULT '',
+        monto TEXT NOT NULL DEFAULT '',
+        fecha_pago TEXT NOT NULL DEFAULT '',
+        pago_anterior TEXT NOT NULL DEFAULT '',
+        notas TEXT NOT NULL DEFAULT '',
+        archivo TEXT NOT NULL DEFAULT '',
+        mimetype TEXT NOT NULL DEFAULT '',
+        estado TEXT NOT NULL DEFAULT 'pendiente',
+        creadaEn TEXT NOT NULL,
+        registradoEn TEXT
+    )`;
+}
+
+function asegurarPagos() {
+    sqlite.exec(sqlPagos());
+    const cols = columnasDe('pagos');
+    if (!cols.includes('folio')) {
+        sqlite.exec(`ALTER TABLE pagos ADD COLUMN folio TEXT NOT NULL DEFAULT ''`);
+    }
+}
+
 if (!fs.existsSync(DB_PATH)) {
     fs.writeFileSync(DB_PATH, '');
 }
@@ -182,12 +240,25 @@ function insertarCitasEn(tabla, filas) {
     }
 }
 
+function citasTablaCorrupta(tabla) {
+    try {
+        const row = sqlite.prepare(`SELECT name, hora FROM ${tabla} LIMIT 1`).get();
+        if (!row) return false;
+        if (String(row.hora || '').startsWith('enc:')) return true;
+        const name = String(row.name || '');
+        if (name.includes('@lid') || name.includes('@c.us')) return true;
+        return false;
+    } catch {
+        return true;
+    }
+}
+
 function copiarTablaCitas(origen, destino) {
     if (!tablasExisten(origen) || !tablasExisten(destino)) return 0;
-    const nDest = sqlite.prepare(`SELECT COUNT(*) AS n FROM ${destino}`).get().n;
-    // si destino está vacío o corrupto, rehacer desde origen con columnas nombradas
     const nOrig = sqlite.prepare(`SELECT COUNT(*) AS n FROM ${origen}`).get().n;
     if (!nOrig) return 0;
+    const nDest = sqlite.prepare(`SELECT COUNT(*) AS n FROM ${destino}`).get().n;
+    if (nDest > 0 && !citasTablaCorrupta(destino)) return 0;
     sqlite.exec(`DELETE FROM ${destino}`);
     sqlite.exec(`
         INSERT INTO ${destino} (
@@ -207,6 +278,8 @@ function copiarTablaTickets(origen, destino) {
     if (!tablasExisten(origen) || !tablasExisten(destino)) return 0;
     const nOrig = sqlite.prepare(`SELECT COUNT(*) AS n FROM ${origen}`).get().n;
     if (!nOrig) return 0;
+    const nDest = sqlite.prepare(`SELECT COUNT(*) AS n FROM ${destino}`).get().n;
+    if (nDest > 0) return 0;
     sqlite.exec(`DELETE FROM ${destino}`);
     sqlite.exec(`
         INSERT INTO ${destino} (
@@ -218,6 +291,13 @@ function copiarTablaTickets(origen, destino) {
     `);
     console.log(`DB: migradas ${nOrig} ticket(s) ${origen} → ${destino}`);
     return nOrig;
+}
+
+function asegurarTablasPorBot() {
+    for (const id of BOT_IDS) {
+        sqlite.exec(sqlCrearCitas(tablaCitas(id)));
+        sqlite.exec(sqlCrearTickets(tablaTickets(id)));
+    }
 }
 
 function migrarLegacyABot1() {
@@ -305,6 +385,29 @@ function migrarCifradoEnReposo() {
             }
         }
     }
+    if (tablasExisten('clientesbots')) {
+        const rows = sqlite
+            .prepare(`SELECT id, telefono, nombre, negocio FROM clientesbots`)
+            .all();
+        const upd = sqlite.prepare(
+            `UPDATE clientesbots SET telefono = ?, nombre = ?, negocio = ? WHERE id = ?`
+        );
+        for (const row of rows) {
+            const telefono = isEncrypted(row.telefono)
+                ? row.telefono
+                : cifrarTelefono(row.telefono);
+            const nombre = isEncrypted(row.nombre) ? row.nombre : cifrarNombre(row.nombre);
+            const negocio = isEncrypted(row.negocio) ? row.negocio : cifrarTexto(row.negocio);
+            if (
+                telefono !== row.telefono ||
+                nombre !== row.nombre ||
+                negocio !== row.negocio
+            ) {
+                upd.run(telefono, nombre, negocio, row.id);
+                n += 1;
+            }
+        }
+    }
     if (n) console.log(`DB: ${n} registro(s) cifrados con AES-256-GCM.`);
 }
 
@@ -328,6 +431,8 @@ function importarJsonFaltantes() {
 
 function iniciarBase() {
     asegurarTablasPorBot();
+    asegurarClientesBots();
+    asegurarPagos();
     migrarLegacyABot1();
 
     const t1 = tablaCitas('bot1');
@@ -351,6 +456,7 @@ function iniciarBase() {
     }
 
     migrarCifradoEnReposo();
+    marcarCitasConcluidasTodas();
 }
 
 iniciarBase();
@@ -633,18 +739,26 @@ function cancelarCitaPorId(id) {
     return { ok: true, cita };
 }
 
-function marcarCitasConcluidas() {
+function marcarCitasConcluidas(botId = botIdActual()) {
+    const t = tablaCitas(botId);
     const filas = sqlite
-        .prepare(`SELECT id, dia, hora FROM ${C()} WHERE estado = ?`)
+        .prepare(`SELECT id, dia, hora FROM ${t} WHERE estado = ?`)
         .all(ESTADO_CITAS.AGENDADA);
-    const upd = sqlite.prepare(`UPDATE ${C()} SET estado = ? WHERE id = ?`);
+    const upd = sqlite.prepare(`UPDATE ${t} SET estado = ? WHERE id = ?`);
     let n = 0;
     for (const f of filas) {
-        if (esFechaHoraPasada(f.dia, f.hora)) {
+        if (citaYaPaso(f.dia, f.hora)) {
             upd.run(ESTADO_CITAS.CONCLUIDA, f.id);
             n += 1;
         }
     }
+    return n;
+}
+
+function marcarCitasConcluidasTodas() {
+    let n = 0;
+    for (const id of BOT_IDS) n += marcarCitasConcluidas(id);
+    if (n) console.log(`DB: ${n} cita(s) pasadas → concluida`);
     return n;
 }
 
@@ -696,16 +810,8 @@ function resumenEstados() {
 }
 
 function listarFilas(botId = botIdActual()) {
+    marcarCitasConcluidas(botId);
     const t = tablaCitas(botId);
-    const prev = process.env.WA_CLIENT_ID;
-    // marcar concluidas en esa tabla
-    const filas = sqlite
-        .prepare(`SELECT id, dia, hora FROM ${t} WHERE estado = ?`)
-        .all(ESTADO_CITAS.AGENDADA);
-    const upd = sqlite.prepare(`UPDATE ${t} SET estado = ? WHERE id = ?`);
-    for (const f of filas) {
-        if (esFechaHoraPasada(f.dia, f.hora)) upd.run(ESTADO_CITAS.CONCLUIDA, f.id);
-    }
     return sqlite
         .prepare(`SELECT id, name, hora, dia, estado FROM ${t} ORDER BY id`)
         .all()
@@ -761,6 +867,205 @@ function resumenTablasBots() {
     });
 }
 
+function mapClienteBot(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        telefono: descifrarCampo(row.telefono),
+        nombre: descifrarCampo(row.nombre),
+        negocio: descifrarCampo(row.negocio),
+        fecha_pago: row.fecha_pago || '',
+        pago_anterior: row.pago_anterior || '',
+        actualizadoEn: row.actualizadoEn || ''
+    };
+}
+
+function clienteBotPorId(id) {
+    return mapClienteBot(
+        sqlite.prepare(`SELECT * FROM clientesbots WHERE id = ?`).get(Number(id))
+    );
+}
+
+function clienteBotPorTelefono(telefono) {
+    if (!telefono) return null;
+    const exact = sqlite
+        .prepare(`SELECT * FROM clientesbots WHERE telefono = ? ORDER BY id DESC LIMIT 1`)
+        .get(cifrarTelefono(telefono));
+    if (exact) return mapClienteBot(exact);
+
+    const diez = String(telefono).replace(/\D/g, '').slice(-10);
+    if (diez.length < 10) return null;
+    const rows = sqlite.prepare(`SELECT * FROM clientesbots ORDER BY id DESC`).all();
+    for (const row of rows) {
+        const tel = descifrarCampo(row.telefono);
+        if (String(tel || '').replace(/\D/g, '').slice(-10) === diez) {
+            return mapClienteBot(row);
+        }
+    }
+    return null;
+}
+
+function upsertClienteBot({ telefono, nombre, negocio, fecha_pago, pago_anterior }) {
+    const now = new Date().toISOString();
+    const actual = clienteBotPorTelefono(telefono);
+    if (actual) {
+        const fecha =
+            fecha_pago != null && String(fecha_pago).trim() !== ''
+                ? String(fecha_pago).trim()
+                : actual.fecha_pago;
+        let anterior = pago_anterior;
+        if (anterior == null || String(anterior).trim() === '') {
+            anterior =
+                fecha && fecha !== actual.fecha_pago
+                    ? actual.fecha_pago || actual.pago_anterior
+                    : actual.pago_anterior;
+        }
+        sqlite
+            .prepare(
+                `UPDATE clientesbots
+                 SET nombre = ?, negocio = ?, fecha_pago = ?, pago_anterior = ?,
+                     actualizadoEn = ?, telefono = ?
+                 WHERE id = ?`
+            )
+            .run(
+                cifrarNombre(nombre != null && String(nombre).trim() ? nombre : actual.nombre),
+                cifrarTexto(negocio != null && String(negocio).trim() ? negocio : actual.negocio),
+                fecha,
+                String(anterior || ''),
+                now,
+                cifrarTelefono(telefono),
+                actual.id
+            );
+        return { ok: true, creado: false, cliente: clienteBotPorId(actual.id) };
+    }
+
+    const info = sqlite
+        .prepare(
+            `INSERT INTO clientesbots
+             (telefono, nombre, negocio, fecha_pago, pago_anterior, actualizadoEn)
+             VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+            cifrarTelefono(telefono),
+            cifrarNombre(nombre || ''),
+            cifrarTexto(negocio || ''),
+            fecha_pago || '',
+            pago_anterior || '',
+            now
+        );
+    return { ok: true, creado: true, cliente: clienteBotPorId(info.lastInsertRowid) };
+}
+
+function registrarPagoCliente(telefono, fechaNueva) {
+    const actual = clienteBotPorTelefono(telefono);
+    if (!actual) return { ok: false, error: 'no_existe' };
+    return upsertClienteBot({
+        telefono,
+        nombre: actual.nombre,
+        negocio: actual.negocio,
+        fecha_pago: fechaNueva,
+        pago_anterior: actual.fecha_pago || actual.pago_anterior
+    });
+}
+
+function listarClientesBots() {
+    return sqlite
+        .prepare(`SELECT * FROM clientesbots ORDER BY id DESC`)
+        .all()
+        .map((row) => {
+            const c = mapClienteBot(row);
+            return {
+                id: c.id,
+                nombre: c.nombre,
+                negocio: c.negocio,
+                fecha_pago: c.fecha_pago,
+                pago_anterior: c.pago_anterior
+            };
+        });
+}
+
+function mapPago(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        folio: descifrarCampo(row.folio),
+        telefono: descifrarCampo(row.telefono),
+        nombre: descifrarCampo(row.nombre),
+        negocio: descifrarCampo(row.negocio),
+        monto: descifrarCampo(row.monto),
+        fecha_pago: descifrarCampo(row.fecha_pago) || row.fecha_pago || '',
+        pago_anterior: descifrarCampo(row.pago_anterior) || row.pago_anterior || '',
+        notas: descifrarCampo(row.notas),
+        archivo: descifrarCampo(row.archivo),
+        mimetype: row.mimetype || '',
+        estado: row.estado || 'pendiente',
+        creadaEn: row.creadaEn,
+        registradoEn: row.registradoEn || undefined
+    };
+}
+
+function pagoPorId(id) {
+    return mapPago(sqlite.prepare(`SELECT * FROM pagos WHERE id = ?`).get(Number(id)));
+}
+
+function crearPagoRegistrado({
+    telefono,
+    nombre,
+    folio,
+    negocio = '',
+    monto = '',
+    fecha_pago = '',
+    pago_anterior = '',
+    notas = ''
+}) {
+    const now = new Date().toISOString();
+    const info = sqlite
+        .prepare(
+            `INSERT INTO pagos (
+                folio, telefono, nombre, negocio, monto, fecha_pago, pago_anterior,
+                notas, archivo, mimetype, estado, creadaEn, registradoEn
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)`
+        )
+        .run(
+            cifrarTexto(String(folio || '')),
+            cifrarTelefono(telefono),
+            cifrarNombre(nombre || ''),
+            cifrarTexto(negocio || ''),
+            cifrarTexto(String(monto || '')),
+            cifrarTexto(String(fecha_pago || '')),
+            cifrarTexto(String(pago_anterior || '')),
+            cifrarTexto(notas || ''),
+            'registrado',
+            now,
+            now
+        );
+    return { ok: true, pago: pagoPorId(info.lastInsertRowid) };
+}
+
+function listarPagos(limite = 30) {
+    const n = Math.max(1, Math.min(100, Number(limite) || 30));
+    return sqlite
+        .prepare(`SELECT * FROM pagos ORDER BY id DESC LIMIT ?`)
+        .all(n)
+        .map(mapPago);
+}
+
+function borrarPago(id) {
+    const n = Number(id);
+    const actual = pagoPorId(n);
+    if (!actual) return { ok: false };
+    sqlite.prepare('DELETE FROM pagos WHERE id = ?').run(n);
+    return { ok: true, pago: actual };
+}
+
+function borrarClienteBot(id) {
+    const n = Number(id);
+    const actual = clienteBotPorId(n);
+    if (!actual) return { ok: false };
+    sqlite.prepare('DELETE FROM clientesbots WHERE id = ?').run(n);
+    return { ok: true, cliente: actual };
+}
+
 console.log('DB SQLite habilitada:', DB_PATH);
 console.log('Credenciales cifradas AES-256-GCM:', credentials.CREDS_PATH);
 console.log('Estados cita:', Object.values(ESTADO_CITAS).join(' | '));
@@ -770,6 +1075,8 @@ console.log('Tablas por bot (sin mezclar):');
 console.table(resumenTablasBots());
 console.log(`Citas de ${botIdActual()}:`);
 console.table(listarFilas());
+console.log('Tabla clientesbots (nombre | negocio | fecha_pago | pago_anterior):');
+console.table(listarClientesBots());
 
 if (require.main === module) {
     console.log('citas.db listo (una tabla por bot).');
@@ -803,10 +1110,21 @@ module.exports = {
     citasCanceladas,
     citasPorEstado,
     marcarCitasConcluidas,
+    marcarCitasConcluidasTodas,
     resumenEstados,
     marcarRecordatorio,
     totalCitas,
     listarFilas,
     citaPorId,
-    reagendarCita
+    reagendarCita,
+    upsertClienteBot,
+    clienteBotPorTelefono,
+    clienteBotPorId,
+    registrarPagoCliente,
+    listarClientesBots,
+    crearPagoRegistrado,
+    pagoPorId,
+    listarPagos,
+    borrarPago,
+    borrarClienteBot
 };

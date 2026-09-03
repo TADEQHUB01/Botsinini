@@ -1,0 +1,38 @@
+# WhatsApp bots (whatsapp-web.js + Chromium + PM2).
+# Primera vez:
+#   npm run docker:init
+#   docker compose up -d --build
+# Logs: docker compose logs -f
+#
+# La sesión de Chrome en Windows a veces NO sirve dentro de Linux.
+# Si bot1 pide código otra vez, es normal: vincúlalo una vez en Docker.
+
+services:
+  bot:
+    build: .
+    image: ajustech-bots:latest
+    container_name: ajustech-bots
+    restart: unless-stopped
+    init: true
+    shm_size: "1gb"
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      TZ: America/Mexico_City
+      NODE_ENV: production
+      CHROME_PATH: /usr/bin/chromium
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/chromium
+      DB_PATH: /app/var/citas.db
+      AES_KEY_PATH: /app/var/.db_master.key
+      PM2_HOME: /app/var/pm2
+    volumes:
+      - ./.wwebjs_auth:/app/.wwebjs_auth
+      - ./.baileys_auth:/app/.baileys_auth
+      - ./data:/app/data
+      - ./pm2-apps:/app/pm2-apps
+      - ./var:/app/var
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

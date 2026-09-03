@@ -2,18 +2,39 @@
   "name": "bot",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
-    "scripts": {
-        "start": "node bot.js",
-        "db": "node db.js",
-        "test": "echo \"Error: no test specified\" && exit 1"
-    },
   "keywords": [],
-  "author": "",
+  "repository": {
+    "type": "git",
+    "url": ""
+  },
   "license": "ISC",
+  "author": "TADEQHUB01",
   "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "start": "node --use-system-ca bot.js",
+    "demo1": "set WA_CLIENT_ID=bot2&& set WA_BOT_LABEL=Demo Barbería&& set WA_BOT_PERFIL=barberia&& set WA_PAIRING=1&& node --use-system-ca botdemo1.js",
+    "demo2": "set WA_CLIENT_ID=bot3&& set WA_BOT_LABEL=Demo Spa&& set WA_BOT_PERFIL=spa&& set WA_PAIRING=1&& node --use-system-ca botdemo2.js",
+    "watch": "node revive.js",
+    "pm2:start": "\"%AppData%\\npm\\pm2.cmd\" start ecosystem.config.cjs",
+    "pm2:stop": "\"%AppData%\\npm\\pm2.cmd\" stop all",
+    "pm2:restart": "\"%AppData%\\npm\\pm2.cmd\" restart all",
+    "pm2:logs": "\"%AppData%\\npm\\pm2.cmd\" logs",
+    "pm2:status": "\"%AppData%\\npm\\pm2.cmd\" status",
+    "pm2:reload": "\"%AppData%\\npm\\pm2.cmd\" delete all & \"%AppData%\\npm\\pm2.cmd\" start ecosystem.config.cjs",
+    "phones": "node -e \"console.table(require('./phones').listPhones())\"",
+    "db": "node db.js",
+    "baileys:prep": "node baileys/prep.js",
+    "baileys:try": "set BAILEYS_CONNECT=1&& node baileys/prep.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
   "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "pino": "^10.3.1",
     "qrcode-terminal": "^0.12.0",
     "whatsapp-web.js": "^1.34.7"
+  },
+  "allowScripts": {
+    "puppeteer@24.38.0": true
   }
 }
