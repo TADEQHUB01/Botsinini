@@ -16,6 +16,9 @@ const {
     citaEstaCerca
 } = require('./indextime');
 
+const { ESTADO_CITAS } = db;
+
+
 const sesiones = new Map();
 
 // --- Agendar ---
@@ -68,8 +71,103 @@ function quiereAgendaAdmin(t) {
     return t === 'citas' || t === 'agenda';
 }
 
+function quiereCitasConcluidas(t) {
+    return (
+        t === 'concluidas' ||
+        t === 'citas concluidas' ||
+        t === 'estado citas' ||
+        t === 'citas estado' ||
+        t.includes('citas concluidas') ||
+        t.includes('ver concluidas')
+    );
+}
+
 function quiereCancelarFolio(t) {
     return t.match(/^cancelar\s+(\d+)$/);
+}
+
+/** Admin: cancelar cita 5 | cancelar citas 3 7 | cancelarcitas 1,2 */
+function quiereCancelarCitaAdmin(t) {
+    const s = String(t || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[,.!:;¿?¡]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    if (/^cancelarcitas?\b/.test(s)) return true;
+    if (/^(cancelar|cancela)\s+folios?\b/.test(s) && /\d/.test(s)) return true;
+    // plural = comando admin (con o sin folio)
+    if (/^(cancelar|cancela)\s+(las\s+)?citas\b/.test(s)) return true;
+    // singular solo si trae folio (si no, el cliente usa el flujo normal)
+    if (/^(cancelar|cancela)\s+(la\s+)?cita\b/.test(s) && /\d/.test(s)) return true;
+    return false;
+}
+
+function extraerFoliosCitaAdmin(t) {
+    const s = String(t || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[,.!:;¿?¡]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    const nums = [...s.matchAll(/\b(\d+)\b/g)].map((m) => Number(m[1]));
+    return [...new Set(nums.filter((n) => Number.isFinite(n) && n >= 1))];
+}
+
+function manejarCancelarCitaAdmin(texto) {
+    const folios = extraerFoliosCitaAdmin(texto);
+    if (!folios.length) {
+        return (
+            'Indica el folio de la cita.\n' +
+            'Ejemplos:\n' +
+            '• *cancelar cita 5*\n' +
+            '• *cancelar citas 3 7*\n' +
+            '• *cancelarcitas 1,2*\n\n' +
+            'Escribe *citas* o *agenda* para ver folios.'
+        );
+    }
+
+    const lineas = [];
+    let okN = 0;
+    let failN = 0;
+    const canceladas = [];
+
+    for (const folio of folios) {
+        const r = db.cancelarCitaPorId(folio);
+        if (!r.ok) {
+            failN += 1;
+            if (r.error === 'no_existe') {
+                lineas.push(`• Folio ${folio}: no existe`);
+            } else if (r.error === 'estado' && r.cita) {
+                lineas.push(
+                    `• Folio ${folio}: no se puede (estado *${r.cita.estado}*) — ${r.cita.nombre}`
+                );
+            } else {
+                lineas.push(`• Folio ${folio}: no se pudo cancelar`);
+            }
+            continue;
+        }
+        okN += 1;
+        canceladas.push(r.cita);
+        lineas.push(
+            `• Folio ${folio}: cancelada ✅ — ${r.cita.nombre}\n` +
+                `  ${formatearFecha(r.cita.fecha)} ${r.cita.hora} — ${r.cita.telefono}\n` +
+                `  Cliente notificado (folio ${r.cita.id}, ${r.cita.nombre})`
+        );
+        notificaciones.avisarCita('cancelada', r.cita).catch(() => {});
+    }
+
+    const resumen = db.resumenEstados();
+    return (
+        `📅 Cancelación de citas (admin)\n` +
+        `Canceladas ahora: ${okN} | No aplicadas: ${failN}\n` +
+        `Agenda: agendadas ${resumen[ESTADO_CITAS.AGENDADA]} | ` +
+        `canceladas ${resumen[ESTADO_CITAS.CANCELADA]} | ` +
+        `concluidas ${resumen[ESTADO_CITAS.CONCLUIDA]}\n\n` +
+        lineas.join('\n\n')
+    );
 }
 
 function tieneSesion(from) {
@@ -183,18 +281,54 @@ function textoAgendaAdmin() {
         .citasAgendadas()
         .slice()
         .sort((a, b) => Number(a.id) - Number(b.id));
+    const bot = db.botIdActual();
     if (!lista.length) {
-        return '📅 Agenda vacía: no hay citas agendadas.';
+        return `📅 Agenda vacía en *${bot}* (${db.tablaCitas()}): no hay citas agendadas.`;
     }
     const lineas = lista.map((c) => {
         return (
             `• Folio ${c.id} | ${formatearFecha(c.fecha)} ${c.hora}\n` +
             `  ${c.nombre} — ${c.servicio || '—'}\n` +
-            `  ${c.telefono}`
+            `  ${c.telefono}\n` +
+            `  Estado: ${c.estado || ESTADO_CITAS.AGENDADA}`
+        );
+    });
+    const resumen = db.resumenEstados();
+    return (
+        `📅 Agenda *${bot}* / ${db.tablaCitas()} (${lista.length} cita${lista.length === 1 ? '' : 's'} ${ESTADO_CITAS.AGENDADA})\n` +
+        `Resumen: agendadas ${resumen[ESTADO_CITAS.AGENDADA]} | ` +
+        `concluidas ${resumen[ESTADO_CITAS.CONCLUIDA]} | ` +
+        `canceladas ${resumen[ESTADO_CITAS.CANCELADA]}\n\n` +
+        lineas.join('\n\n') +
+        '\n\nEscribe *concluidas* o *estado citas* para ver las que ya concluyeron.'
+    );
+}
+
+function textoCitasConcluidas() {
+    const lista = db.citasConcluidas();
+    const resumen = db.resumenEstados();
+    if (!lista.length) {
+        return (
+            `📅 No hay citas con estado *${ESTADO_CITAS.CONCLUIDA}*.\n` +
+            `Resumen: agendadas ${resumen[ESTADO_CITAS.AGENDADA]} | ` +
+            `concluidas ${resumen[ESTADO_CITAS.CONCLUIDA]} | ` +
+            `canceladas ${resumen[ESTADO_CITAS.CANCELADA]}`
+        );
+    }
+    const lineas = lista.map((c) => {
+        return (
+            `• Folio ${c.id} | ${formatearFecha(c.fecha)} ${c.hora}\n` +
+            `  ${c.nombre} — ${c.servicio || '—'}\n` +
+            `  ${c.telefono}\n` +
+            `  Estado: ${ESTADO_CITAS.CONCLUIDA}`
         );
     });
     return (
-        `📅 Agenda (${lista.length} cita${lista.length === 1 ? '' : 's'})\n\n` +
+        `✅ Citas concluidas (${lista.length})\n` +
+        `Estados: ${Object.values(ESTADO_CITAS).join(' | ')}\n` +
+        `Resumen: agendadas ${resumen[ESTADO_CITAS.AGENDADA]} | ` +
+        `concluidas ${resumen[ESTADO_CITAS.CONCLUIDA]} | ` +
+        `canceladas ${resumen[ESTADO_CITAS.CANCELADA]}\n\n` +
         lineas.join('\n\n')
     );
 }
@@ -491,12 +625,17 @@ function iniciarRecordatorios(enviar) {
 }
 
 module.exports = {
+    ESTADO_CITAS,
     quiereAgendar,
     quiereCancelar,
     quiereReagendar,
     quiereMisCitas,
     quiereAgendaAdmin,
+    quiereCitasConcluidas,
+    quiereCancelarCitaAdmin,
+    manejarCancelarCitaAdmin,
     textoAgendaAdmin,
+    textoCitasConcluidas,
     tieneSesion,
     cerrarSesion,
     enModoCancelar,
