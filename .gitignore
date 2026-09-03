@@ -6,4 +6,7 @@ data/credentials.enc
 data/codigos_vinculacion.json
 pm2-apps/
 .baileys_auth/
+.wwebjs_auth/
+var/*
+!var/.gitkeep
 Botsinibananini/

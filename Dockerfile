@@ -40,10 +40,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm install -g pm2
 
 COPY . .
-RUN chmod +x docker/entrypoint.sh \
-    && mkdir -p data .wwebjs_auth .baileys_auth pm2-apps var
+RUN mkdir -p data .wwebjs_auth .baileys_auth pm2-apps var
 
 EXPOSE 9222
 
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["docker/entrypoint.sh"]
+CMD ["node", "docker/entrypoint.js"]

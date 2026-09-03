@@ -26,6 +26,11 @@
     "db": "node db.js",
     "baileys:prep": "node baileys/prep.js",
     "baileys:try": "set BAILEYS_CONNECT=1&& node baileys/prep.js",
+    "docker:init": "node docker/init-host.js",
+    "docker:build": "docker compose build",
+    "docker:up": "node docker/init-host.js && docker compose up -d --build",
+    "docker:logs": "docker compose logs -f bot",
+    "docker:down": "docker compose down",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "dependencies": {
