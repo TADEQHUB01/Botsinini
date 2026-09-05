@@ -42,6 +42,11 @@ function quiereVerPagos(t) {
     return s === 'pagos' || s === 'ver pagos' || s === 'lista pagos';
 }
 
+function quiereVerMisPagos(t) {
+    const s = normalizar(t);
+    return s === 'mis pagos' || s === 'mi pago' || s === 'ver mis pagos';
+}
+
 function tieneSesion(from) {
     return sesiones.has(from);
 }
@@ -79,7 +84,29 @@ function textoListaPagos() {
     return `📋 *Pagos* (${rows.length})\n\n${body}`;
 }
 
+function textoMisPagos(from) {
+    const rows = db.pagosPorTelefono(from, 10);
+    if (!rows.length) {
+        return '💰 No encontré pagos ligados a este número.';
+    }
+    const body = rows
+        .map(
+            (p) =>
+                `• ID ${p.id} | Folio ${p.folio || '—'} | ${p.estado}\n` +
+                `  Nombre: ${p.nombre || '—'}`
+        )
+        .join('\n\n');
+    return `💰 *Tus pagos* (${rows.length})\n\n${body}`;
+}
+
+function esAdminPagos(from) {
+    return notificaciones.esAdminPrincipal(from);
+}
+
 function iniciar(from) {
+    if (!esAdminPagos(from)) {
+        return 'Solo el admin principal puede registrar pagos.';
+    }
     sesiones.set(from, { paso: 'nombre', datos: {} });
     return (
         '💰 *Registrar pago*\n\n' +
@@ -89,6 +116,10 @@ function iniciar(from) {
 }
 
 function manejar(from, textoOriginal) {
+    if (!esAdminPagos(from)) {
+        sesiones.delete(from);
+        return 'Solo el admin principal puede gestionar pagos.';
+    }
     const sesion = sesiones.get(from);
     if (!sesion) return null;
 
@@ -156,10 +187,13 @@ function manejar(from, textoOriginal) {
 module.exports = {
     quiereRegistrarPagos,
     quiereVerPagos,
+    quiereVerMisPagos,
     tieneSesion,
     cerrarSesion,
+    esAdminPagos,
     iniciar,
     manejar,
     textoListaPagos,
+    textoMisPagos,
     textoFicha
 };

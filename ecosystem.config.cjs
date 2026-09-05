@@ -32,6 +32,7 @@ module.exports = {
             name: `ajustech-${p.id}`,
             env: {
                 NODE_ENV: 'production',
+                WA_TRANSPORT: 'wwebjs',
                 WA_CLIENT_ID: p.id,
                 WA_PAIR_PHONE: p.pairPhone,
                 WA_BOT_LABEL: p.label,

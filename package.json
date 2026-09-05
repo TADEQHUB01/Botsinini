@@ -26,6 +26,7 @@
     "db": "node db.js",
     "baileys:prep": "node baileys/prep.js",
     "baileys:try": "set BAILEYS_CONNECT=1&& node baileys/prep.js",
+    "baileys:standby": "node baileys/standby.js",
     "docker:init": "node docker/init-host.js",
     "docker:build": "docker compose build",
     "docker:up": "node docker/init-host.js && docker compose up -d --build",

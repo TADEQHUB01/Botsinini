@@ -70,13 +70,13 @@ function rutaChrome() {
 const chromePath = rutaChrome();
 
 // --- Tiempo de espera (inactividad) ---
-const INACTIVIDAD_MS = 10 * 60 * 1000;
+const INACTIVIDAD_MS = 3 * 60 * 1000;
 const CIERRE_ESPERA_MS = 2 * 60 * 1000;
 
 const MENSAJE_CIERRE =
     '✨ Gracias por contactarnos.\n\n' +
-    '¿Gusta realizar o continuar alguna tarea?\n' +
-    'Escribe *OK* o *SI* para continuar, o *NO* para cerrar el chat.';
+    '¿Gustas continuar o *concluimos / cerramos el ticket*?\n' +
+    'Escribe *SI* o *OK* para continuar, o *NO* para cerrar el ticket.';
 
 const MENSAJE_CIERRE_NO =
     '✨ Gracias a ti. Quedo al pendiente.\nCuando gustes, escribe *hola* y continuamos.';
@@ -85,16 +85,17 @@ const MENSAJE_SATISFECHO =
     '✨ Nos alegra que hayas quedado satisfecho. Quedo al pendiente.\nCuando gustes, escribe *hola* y continuamos.';
 
 const MENSAJE_CIERRE_SILENCIO =
-    '✨ El chat quedó cerrado. Escribe *hola* cuando quieras volver.';
+    '✨ El ticket quedó cerrado por inactividad. Escribe *hola* cuando quieras volver.';
 
 const MENSAJE_TICKET =
     '¿Necesitas algo más o cerramos el ticket?\n' +
-    'Escribe *SI* para continuar, o *NO* para cerrar.';
+    'Escribe *SI* para continuar, o *NO* para concluir / cerrar el ticket.';
 
 const MENSAJE_TICKET_CERRADO =
     '✨ Ticket cerrado. Cuando necesites algo, escribe *hola*.';
 
 const respondidos = new Set();
+const colaResponder = new Map();
 const esperaCitaCotizacion = new Set();
 const esperaAsesor = new Set();
 const esperaCierre = new Set(); // ticket / inactividad: ¿algo más o cerrar?
@@ -170,7 +171,23 @@ function esIdCliente(id) {
 }
 
 function idMensaje(msg) {
-    return msg.id?._serialized || `${msg.from}:${msg.timestamp}:${msg.body}`;
+    return msg.id?._serialized || huellaMensaje(msg);
+}
+
+function huellaMensaje(msg) {
+    const ts = msg.timestamp || msg._data?.t || '';
+    return `${msg.fromMe ? 'me' : 'in'}|${msg.from || ''}|${ts}|${String(msg.body || '')}`;
+}
+
+function yaRespondido(msg) {
+    const id = idMensaje(msg);
+    const h = huellaMensaje(msg);
+    return respondidos.has(id) || respondidos.has(h);
+}
+
+function marcarRespondido(msg) {
+    respondidos.add(idMensaje(msg));
+    respondidos.add(huellaMensaje(msg));
 }
 
 function chatId(msg) {
@@ -196,14 +213,55 @@ function idsDeEsteChat(msg) {
               d.id?.remote,
               d.recipientLid,
               d.toLid,
-              d.peerRecipientLid
+              d.peerRecipientLid,
+              d.recipientPn,
+              d.peerRecipientPn,
+              d.toPn
           ]
-        : [msg.from, msg.id?.remote, d.from, d.senderLid, d.peerRecipientLid];
+        : [
+              msg.from,
+              msg.id?.remote,
+              d.from,
+              d.senderLid,
+              d.peerRecipientLid,
+              d.senderPn,
+              d.peerRecipientPn,
+              d.fromPn
+          ];
     for (const raw of candidatos) {
         const id = serializado(raw);
         if (esIdCliente(id)) ids.add(id);
     }
     return ids;
+}
+
+/** Resuelve @lid → @c.us (teléfono) y enlaza lid en fam bot si aplica. */
+async function enriquecerIdsConTelefono(ids) {
+    const set = ids instanceof Set ? ids : new Set(ids || []);
+    const lids = [...set].filter((id) => String(id).endsWith('@lid'));
+    if (!lids.length || typeof client.getContactLidAndPhone !== 'function') {
+        return set;
+    }
+    try {
+        const pares = await client.getContactLidAndPhone(lids);
+        for (const p of pares || []) {
+            const lid = serializado(p?.lid);
+            const pn = serializado(p?.pn);
+            if (lid) set.add(lid);
+            if (pn) {
+                set.add(pn);
+                if (lid && (telfam.esFamBot(pn) || telfam.esFamBot(lid))) {
+                    const r = telfam.vincularLid(pn, lid);
+                    if (r.ok && !r.already) {
+                        console.log(`[fambot] LID vinculado: ${pn} ↔ ${lid}`);
+                    }
+                }
+            }
+        }
+    } catch (err) {
+        console.warn('[fambot] No se pudo resolver LID→tel:', err.message || err);
+    }
+    return set;
 }
 
 function bumpGeneracion(id) {
@@ -226,6 +284,8 @@ function generacionDeIds(ids) {
 function estaPausado(id) {
     if (!id) return false;
     if (pausaPorChat.get(id) === true) return true;
+    // Solo mapear por 10 dígitos si es teléfono real, no @lid (los LID no son números)
+    if (String(id).endsWith('@lid')) return false;
     const diez = diezDeId(id);
     return Boolean(diez.length === 10 && pausaPorDiez.get(diez) === true);
 }
@@ -238,14 +298,215 @@ function chatEstaPausado(msg) {
     return estaPausado(fallback);
 }
 
+function algunIdPausado(ids) {
+    for (const id of ids || []) {
+        if (estaPausado(id)) return true;
+    }
+    return false;
+}
+
 function pendienteCierreDe(ids) {
-    for (const id of ids) {
+    for (const id of ids || []) {
+        const s = String(id || '');
+        if (esperaConfirmCierre.has(s)) {
+            return { clave: s, data: esperaConfirmCierre.get(s) };
+        }
         const diez = diezDeId(id);
         if (diez.length === 10 && esperaConfirmCierre.has(diez)) {
             return { clave: diez, data: esperaConfirmCierre.get(diez) };
         }
     }
     return null;
+}
+
+function claveTelefonoDeIds(ids) {
+    let lid = null;
+    for (const id of ids || []) {
+        const s = String(id || '');
+        if (s.endsWith('@c.us')) {
+            const diez = diezDeId(s);
+            if (diez.length === 10) return { clave: diez, preferido: s };
+        } else if (s.endsWith('@lid') && !lid) {
+            lid = s;
+        }
+    }
+    if (lid) return { clave: lid, preferido: lid };
+    const primero = [...(ids || [])][0];
+    if (!primero) return null;
+    const diez = diezDeId(primero);
+    return { clave: diez.length === 10 ? diez : String(primero), preferido: String(primero) };
+}
+
+function destinosClienteReales(ids) {
+    const propios = idsPropiosBot();
+    const out = new Set();
+    for (const id of ids || []) {
+        const s = String(id || '');
+        if (!esIdCliente(s)) continue;
+        if (propios.has(s)) continue;
+        if (esIdPropio(s)) continue;
+        if (notificaciones.esAdmin(s) || notificaciones.esAdminPrincipal(s)) continue;
+        const diez = diezDeId(s);
+        if (diez.length === 10 && notificaciones.esAdminPrincipal(diez)) continue;
+        out.add(s);
+    }
+    // Sin @c.us real no pausar (evita apagar el LID del bot / falsos teléfonos)
+    const conTel = [...out].filter((x) => String(x).endsWith('@c.us'));
+    if (!conTel.length) return new Set();
+    return out;
+}
+
+function listarChatsPausados() {
+    const vistos = new Set();
+    const filas = [];
+    for (const [id, on] of pausaPorChat.entries()) {
+        if (!on) continue;
+        const s = String(id);
+        const clave = s.endsWith('@lid') ? s : diezDeId(s) || s;
+        if (vistos.has(clave)) continue;
+        vistos.add(clave);
+        const pend = pendienteCierreDe([s]);
+        filas.push({
+            id: s,
+            telefono: telefonoLegible(pend?.data?.telefono || s),
+            nombre: pend?.data?.nombre || '—',
+            folio: pend?.data?.folio ?? '—',
+            esperaConfirm: Boolean(pend)
+        });
+    }
+    for (const [diez, on] of pausaPorDiez.entries()) {
+        if (!on) continue;
+        if (vistos.has(diez)) continue;
+        vistos.add(diez);
+        const pend = pendienteCierreDe([diez]);
+        filas.push({
+            id: `diez:${diez}`,
+            telefono: diez,
+            nombre: pend?.data?.nombre || '—',
+            folio: pend?.data?.folio ?? '—',
+            esperaConfirm: Boolean(pend)
+        });
+    }
+    return filas;
+}
+
+function quiereBotChats(t) {
+    const s = fraseComando(t);
+    return (
+        s === 'botchats' ||
+        s === 'bot chats' ||
+        s === 'chats pausados' ||
+        s === 'chats apagados' ||
+        s === 'ver pausados' ||
+        s === 'pausados'
+    );
+}
+
+function quiereHealthBot(t) {
+    const s = fraseComando(t);
+    return (
+        s === 'healthbot' ||
+        s === 'heathbot' ||
+        s === 'bothealth' ||
+        s === 'health bot' ||
+        s === 'estado bot'
+    );
+}
+
+function textoHealthBot() {
+    const resumen = db.resumenEstados();
+    const tickets = db.resumenTickets();
+    const chatsPausados = listarChatsPausados();
+    const numero = client.info?.wid?.user || 'sin vincular';
+    const metodo = usarCodigoEmparejamiento ? 'codigo' : (sesionExiste ? 'sesion guardada' : 'qr');
+    return (
+        `🩺 *Healthbot* — ${CLIENT_ID}\n\n` +
+        `Línea: *${linea.label || CLIENT_ID}*\n` +
+        `Número: *${numero}*\n` +
+        `Perfil: *${linea.perfil || CLIENT_ID}*\n` +
+        `Sesión local: *${sesionExiste ? 'detectada' : 'nueva'}*\n` +
+        `Método de arranque: *${metodo}*\n` +
+        `DB citas: *${db.tablaCitas()}*\n` +
+        `DB tickets: *${db.tablaTickets()}*\n\n` +
+        `Citas\n` +
+        `• agendadas: ${resumen[db.ESTADO_CITAS.AGENDADA] || 0}\n` +
+        `• concluidas: ${resumen[db.ESTADO_CITAS.CONCLUIDA] || 0}\n` +
+        `• canceladas: ${resumen[db.ESTADO_CITAS.CANCELADA] || 0}\n\n` +
+        `Tickets\n` +
+        `• abiertos: ${tickets.abiertos || 0}\n` +
+        `• cerrados: ${tickets.cerrados || 0}\n\n` +
+        `Chats pausados: *${chatsPausados.length}*\n` +
+        `Hora MX: *${getTime()}*`
+    );
+}
+
+function textoBotChats() {
+    const lista = listarChatsPausados();
+    const pendientes = [...new Map(
+        [...esperaConfirmCierre.values()].map((d) => [d.clave || d.telefono, d])
+    ).values()];
+    if (!lista.length && !pendientes.length) {
+        return (
+            '💬 *botchats* — ningún chat pausado.\n' +
+            'El bot está activo en todos los chats.\n\n' +
+            `Inactividad cliente: ${INACTIVIDAD_MS / 60000} min → pregunta si concluyen/cierran ticket.`
+        );
+    }
+    const lineas = lista.map(
+        (c, i) =>
+            `${i + 1}. ⏸ *${c.telefono}* — ${c.nombre}\n` +
+            `   Folio: ${c.folio} | confirm: ${c.esperaConfirm ? 'sí' : 'no'}\n` +
+            `   id: ${c.id}`
+    );
+    const extra =
+        pendientes.length && !lista.length
+            ? pendientes.map(
+                  (d) =>
+                      `• espera confirm: *${d.telefono}* folio ${d.folio} (${d.nombre})`
+              )
+            : [];
+    return (
+        `💬 *botchats* — chats con bot apagado (${lista.length})\n\n` +
+        (lineas.length ? lineas.join('\n\n') : extra.join('\n')) +
+        `\n\nResponde: *SI cierro* | *NO solo reactivar* | *seguir*` +
+        (lista.length > 1 ? `\nCon varios: *SI cierro folio X*` : '') +
+        `\n\nInactividad: ${INACTIVIDAD_MS / 60000} min → ¿continuar o cerrar ticket?`
+    );
+}
+
+function registrarEsperaCierre(data, ids) {
+    const meta = claveTelefonoDeIds(ids);
+    if (!meta) return null;
+    data.clave = meta.clave;
+    data.destinos = new Set([...(data.destinos || []), ...ids]);
+    esperaConfirmCierre.set(meta.clave, data);
+    for (const id of ids || []) {
+        esperaConfirmCierre.set(String(id), data);
+        const diez = diezDeId(id);
+        if (diez.length === 10 && !String(id).endsWith('@lid')) {
+            esperaConfirmCierre.set(diez, data);
+        }
+    }
+    return meta.clave;
+}
+
+function borrarEsperaCierre(claveOData) {
+    const data =
+        typeof claveOData === 'object' && claveOData
+            ? claveOData
+            : esperaConfirmCierre.get(claveOData);
+    if (!data) {
+        if (typeof claveOData === 'string') esperaConfirmCierre.delete(claveOData);
+        return;
+    }
+    for (const [k, v] of [...esperaConfirmCierre.entries()]) {
+        if (v === data || k === data.clave) esperaConfirmCierre.delete(k);
+    }
+    for (const id of data.destinos || []) {
+        esperaConfirmCierre.delete(String(id));
+        const diez = diezDeId(id);
+        if (diez.length === 10) esperaConfirmCierre.delete(diez);
+    }
 }
 
 async function idsDeEsteMensaje(msg) {
@@ -371,8 +632,42 @@ function esOpcion(t, numero) {
     return t === n || t.startsWith(n + '.') || t.startsWith(n + ')') || t.startsWith(n + ' ');
 }
 
+function mensajeEstadoHorarioActual() {
+    if (!menusBot.esBarberia()) return mensajeEstadoHorario();
+    const ahora = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Mexico_City',
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    }).formatToParts(new Date());
+    const parts = Object.fromEntries(
+        ahora.filter((p) => p.type !== 'literal').map((p) => [p.type, p.value])
+    );
+    const dia = parts.weekday;
+    const hora = Number(parts.hour);
+    const minuto = Number(parts.minute);
+    const horaTxt = `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`;
+    const minutos = hora * 60 + minuto;
+    const apertura = 9 * 60;
+    const cierre = 19 * 60;
+    const laboral = dia !== 'Sat' && dia !== 'Sun';
+    const restante = cierre - minutos;
+
+    if (!laboral || minutos < apertura || minutos >= cierre) {
+        return `💈 Ahora mismo estamos fuera de horario de atención (lunes a viernes, 9:00 a 19:00, México). Hora actual: ${horaTxt}.`;
+    }
+    if (restante <= 30 && restante >= 15) {
+        return `💈 Estamos por cerrar: quedan ${restante} minutos de atención (cerramos a las 19:00). Hora actual: ${horaTxt}.`;
+    }
+    if (restante < 15) {
+        return `💈 Estamos a punto de cerrar: quedan ${restante} minutos (cerramos a las 19:00). Hora actual: ${horaTxt}.`;
+    }
+    return `💈 Aún estamos en horario de atención. Hora actual: ${horaTxt} (México).`;
+}
+
 function conEstadoHorario(texto) {
-    return `${mensajeEstadoHorario()}\n\n${texto}`;
+    return `${mensajeEstadoHorarioActual()}\n\n${texto}`;
 }
 
 function esConfirmacionContinuar(t) {
@@ -391,6 +686,7 @@ function cancelarInactividad(from) {
 function programarInactividad(from, ms = INACTIVIDAD_MS) {
     if (!from || estaPausado(from)) return;
     if (String(from).endsWith('@g.us')) return;
+    if (telfam.esFamBot(from)) return;
     cancelarInactividad(from);
     const timer = setTimeout(() => {
         timersInactividad.delete(from);
@@ -425,6 +721,34 @@ function textoContinuarCiclo() {
     return '✨ Claro, seguimos.\n\n' + textoMenu();
 }
 
+function barberoAyuda(texto) {
+    if (!menusBot.esBarberia()) return null;
+    const t = normalizar(texto);
+    if (t.includes('alex')) return 'Alex';
+    if (t.includes('juan')) return 'Juan';
+    if (t.includes('luis')) return 'Luis';
+    return null;
+}
+
+function mensajeAyudaBarberia() {
+    return (
+        'Si requieres ayuda, dime con quién quieres hablar:\n' +
+        '*Alex*, *Juan* o *Luis*.'
+    );
+}
+
+function iniciarAyudaBarberia(from, nombreBarbero) {
+    const nombre = nombreBarbero || 'Alex, Juan o Luis';
+    return asesor.iniciar(from, {
+        contactoLabel: `${nombre}`,
+        primerPaso: 'descripcion',
+        mensajeInicio:
+            `Claro, te apoyo con *${nombre}*.\n\n` +
+            'Cuéntame brevemente de qué quieres hablar.\n' +
+            'Escribe *salir* para volver al menú.'
+    });
+}
+
 function extraerCalificacion(t) {
     const m = String(t || '').match(/\b([1-5])\b/);
     if (m) return Number(m[1]);
@@ -448,10 +772,23 @@ function iniciarEncuesta(from) {
     return RESPUESTAS.encuesta;
 }
 
+function esCierreFlujoCitas(respuesta) {
+    const t = String(respuesta || '');
+    return (
+        t.includes('Cita agendada') ||
+        t.includes('Cita reagendada') ||
+        t.includes('Cita cancelada') ||
+        t.includes('Cita agregada') ||
+        t.includes('No se guardó la cita') ||
+        t.includes('No se canceló')
+    );
+}
+
 function debePreguntarTicket(from, respuesta) {
     if (!from || !respuesta) return false;
     if (estaPausado(from)) return false;
-    if (citas.tieneSesion(from) || asesor.tieneSesion(from) || clientesbot.tieneSesion(from) || pagos.tieneSesion(from)) return false;
+    if (esCierreFlujoCitas(respuesta)) return false;
+    if (citas.tieneSesion(from) || citas.tieneSesionAdmin(from) || asesor.tieneSesion(from) || clientesbot.tieneSesion(from) || pagos.tieneSesion(from)) return false;
     if (esperaAsesor.has(from) || esperaCitaCotizacion.has(from)) return false;
     if (esperaGracias.has(from) || esperaCierre.has(from) || esperaEncuesta.has(from)) {
         return false;
@@ -576,6 +913,7 @@ function esSalir(t) {
 function romperCiclo(from) {
     asesor.cerrarSesion(from);
     citas.cerrarSesion(from);
+    citas.cerrarSesionAdmin(from);
     clientesbot.cerrarSesion(from);
     pagos.cerrarSesion(from);
     esperaAsesor.delete(from);
@@ -622,33 +960,46 @@ function esConfirmSoloReactivar(t) {
         s === 'no solo reactivar' ||
         s === 'solo reactivar' ||
         s === 'reactivar' ||
-        s === 'no cierro'
+        s === 'no cierro' ||
+        s.startsWith('reactivar ') ||
+        s.startsWith('no solo reactivar ') ||
+        s.startsWith('solo reactivar ')
     );
 }
 
 function esConfirmSeguirAtendiendo(t) {
     const s = fraseComando(t);
-    return s === 'seguir' || s === 'sigo' || s === 'sigo atendiendo';
+    return (
+        s === 'seguir' ||
+        s === 'sigo' ||
+        s === 'sigo atendiendo' ||
+        s.startsWith('seguir ') ||
+        s.startsWith('sigo ')
+    );
 }
 
 function telefonoLegible(id) {
+    const s = String(id || '');
+    if (s.endsWith('@lid')) return s;
     const d = digitosId(id);
     if (d.length >= 10) return d.slice(-10);
-    return String(id || '').replace(/@c\.us$|@lid$/i, '') || '—';
+    return s.replace(/@c\.us$/i, '') || '—';
 }
 
 function fueEnvioDelBot(msg) {
+    if (!msg.fromMe) return false;
     const id = idMensaje(msg);
     if (idsEnviadosPorBot.has(id)) return true;
-    const body = msg.body;
+    const from = String(msg.from || '');
+    const lid = serializado(client.info?.wid?.lid);
+    if (lid && from === lid) return true;
+    const body = String(msg.body || '');
     if (!body) return enviandoBot > 0;
     const ahora = Date.now();
-    const dest = chatId(msg);
-    const candidatos = [ultimoEnvioBot.get(dest)];
-    if (enviandoBot > 0) {
-        for (const u of ultimoEnvioBot.values()) candidatos.push(u);
+    for (const u of ultimoEnvioBot.values()) {
+        if (u && u.body === body && ahora - u.t < 12000) return true;
     }
-    return candidatos.some((u) => u && u.body === body && ahora - u.t < 8000);
+    return false;
 }
 
 function pausarChat(id, motivo) {
@@ -657,8 +1008,10 @@ function pausarChat(id, motivo) {
     romperCiclo(id);
     const ya = estaPausado(id);
     pausaPorChat.set(id, true);
+    const raw = String(id);
     const diez = diezDeId(id);
-    if (diez.length === 10) {
+    // No usar últimos 10 de un @lid (no son el teléfono real)
+    if (!raw.endsWith('@lid') && diez.length === 10) {
         pausaPorDiez.set(diez, true);
         bumpGeneracion(`diez:${diez}`);
     }
@@ -676,6 +1029,12 @@ function pausarChats(ids, motivo) {
     return ok;
 }
 
+/** Pausa lid + teléfono resuelto (mismo contacto). */
+async function pausarChatsEnriquecidos(ids, motivo) {
+    const all = await enriquecerIdsConTelefono(new Set(ids || []));
+    return pausarChats(all, motivo);
+}
+
 function reanudarChat(id) {
     if (!esIdCliente(id) && diezDeId(id).length !== 10) return false;
     const diez = diezDeId(id);
@@ -683,11 +1042,12 @@ function reanudarChat(id) {
     pausaPorChat.set(id, false);
     if (diez.length === 10) {
         pausaPorDiez.delete(diez);
-        esperaConfirmCierre.delete(diez);
+        borrarEsperaCierre(diez);
         for (const [k] of pausaPorChat) {
             if (diezDeId(k) === diez) pausaPorChat.set(k, false);
         }
     }
+    borrarEsperaCierre(String(id));
     bumpGeneracion(id);
     if (diez.length === 10) bumpGeneracion(`diez:${diez}`);
     if (estaba) console.log(`Pausa OFF: ${id}`);
@@ -703,88 +1063,202 @@ function reanudarChats(ids) {
 }
 
 async function pedirConfirmacionCierreTicket(destinos) {
-    const lista = [...destinos].filter((id) => esIdCliente(id));
+    const lista = [...destinosClienteReales(destinos)];
     if (!lista.length) return false;
-    const dest = lista[0];
-    const sol = db.ultimaSolicitudPorTelefono(dest);
-    const folio = sol?.id ?? '—';
+    const meta = claveTelefonoDeIds(lista);
+    const dest =
+        [...lista].find((x) => String(x).endsWith('@c.us')) || meta?.preferido || lista[0];
+    let sol =
+        db.ultimaSolicitudPorTelefono(dest) ||
+        [...lista].map((x) => db.ultimaSolicitudPorTelefono(x)).find(Boolean);
+    if (!sol || sol.estado !== db.ESTADO_TICKETS.ABIERTO) {
+        const r = db.asegurarTicketAbierto({
+            telefono: dest,
+            nombre: sol?.nombre || sol?.name || 'Cliente',
+            descripcion: 'Atención admin / bot pausado en el chat'
+        });
+        if (r.ok) sol = r.ticket;
+    }
+    const folio = sol?.folio ?? sol?.id ?? '—';
     const telefono = telefonoLegible(sol?.telefono || dest);
-    const nombre = sol?.nombre || '—';
-    const diez = diezDeId(dest);
-    if (diez.length === 10) {
-        esperaConfirmCierre.set(diez, {
+    const nombre = sol?.name || sol?.nombre || '—';
+    const ya = pendienteCierreDe(lista);
+    if (ya) {
+        console.log(`Confirmación de cierre ya pendiente: ${telefono} folio=${ya.data.folio}`);
+        return true;
+    }
+    registrarEsperaCierre(
+        {
             destinos: new Set(lista),
             folio,
             telefono,
-            nombre
-        });
-    }
+            nombre,
+            preguntadoEn: Date.now()
+        },
+        lista
+    );
     const pregunta =
-        `👤 Admin: ¿cierro el ticket de *${telefono}* con folio *${folio}*?\n` +
-        `Cliente: ${nombre}\n\n` +
-        `En ESE chat responde:\n` +
-        `• *SI cierro* — cierra el ticket y reactiva el bot\n` +
+        `⏸ Bot apagado en este chat.\n\n` +
+        `🎫 Ticket DB: folio *${folio}* | name *${nombre}* | estado *abierto*\n` +
+        `WhatsApp: *${telefono}*\n\n` +
+        `¿Cierro este ticket?\n` +
+        `• *SI cierro* — cierra en DB (estado=cerrado) y reactiva el bot\n` +
         `• *NO solo reactivar* — reactiva el bot sin cerrar\n` +
-        `• *seguir* — sigo atendiendo (el bot sigue apagado ahí)`;
+        `• *seguir* — sigo atendiendo (bot sigue apagado)\n\n` +
+        (esperaConfirmCierre.size > 3 ? `Si hay varios: *SI cierro folio ${folio}*\n` : '');
     console.log(pregunta.replace(/\*/g, ''));
-    const reporte = notificaciones.destino();
+    const reporte = notificaciones.destino() || notificaciones.chatAdmin();
     if (reporte) {
         await enviar(reporte, pregunta, { forzar: true });
     }
     return true;
 }
 
+/** Pausa un chat de cliente y avisa al admin (una sola vez) para cerrar/reactivar. */
+async function pausarYAvisarAdmin(destinos, motivo) {
+    const enriched = await enriquecerIdsConTelefono(new Set(destinos || []));
+    const clientes = destinosClienteReales(enriched);
+    if (!clientes.size) {
+        console.log(`Pausa omitida (sin chat cliente @c.us): ${[...(destinos || [])].join(',')}`);
+        return false;
+    }
+    const yaPausado = algunIdPausado(clientes);
+    const yaPendiente = Boolean(pendienteCierreDe(clientes));
+    await pausarChatsEnriquecidos(clientes, motivo);
+    if (!yaPendiente) {
+        await pedirConfirmacionCierreTicket(clientes);
+    } else if (!yaPausado) {
+        console.log(`Pausa nueva con confirmación ya pendiente (${motivo})`);
+    }
+    return true;
+}
+
 async function resolverConfirmacionCierre(texto, destinos) {
-    const pend = pendienteCierreDe(destinos);
+    let pend = pendienteCierreDe(destinos);
+    if (!pend && (!destinos || ![...destinos].length) && esperaConfirmCierre.size === 1) {
+        const data = [...esperaConfirmCierre.values()][0];
+        pend = { clave: data.clave, data };
+    }
     if (!pend) return false;
-    const { clave, data } = pend;
+    const { data } = pend;
     const ids = data.destinos?.size ? data.destinos : destinos;
 
     if (esConfirmSeguirAtendiendo(texto)) {
-        esperaConfirmCierre.delete(clave);
+        borrarEsperaCierre(data);
+        const reporte = notificaciones.destino() || notificaciones.chatAdmin();
+        if (reporte) {
+            await enviar(
+                reporte,
+                `👌 Seguimos. Bot sigue *apagado* en ${data.telefono} (folio ${data.folio}).\n` +
+                    'Cuando termines: *quedo pendiente de mi parte es todo*',
+                { forzar: true }
+            );
+        }
         console.log(`Admin sigue atendiendo (pausa): folio ${data.folio}`);
         return true;
     }
 
     if (esConfirmSoloReactivar(texto)) {
-        esperaConfirmCierre.delete(clave);
+        borrarEsperaCierre(data);
         reanudarChats(ids);
-        const dest = [...ids][0];
+        const dest = [...ids].find((x) => String(x).endsWith('@c.us')) || [...ids][0];
         await enviar(
             dest,
             '✨ El chatbot volvió a estar activo. Escribe *menú* si necesitas algo más.',
             { forzar: true }
         );
+        const reporte = notificaciones.destino() || notificaciones.chatAdmin();
+        if (reporte) {
+            await enviar(
+                reporte,
+                `▶️ Bot *reactivado* en ${data.telefono} (folio ${data.folio}). Ticket sigue abierto.`,
+                { forzar: true }
+            );
+        }
         console.log(`Reactivado sin cerrar ticket folio=${data.folio}`);
         return true;
     }
 
     if (esConfirmSiCierro(texto)) {
-        esperaConfirmCierre.delete(clave);
+        borrarEsperaCierre(data);
         reanudarChats(ids);
-        const dest = [...ids][0];
+        const dest = [...ids].find((x) => String(x).endsWith('@c.us')) || [...ids][0];
+        let cerrado = null;
         if (data.folio != null && data.folio !== '—') {
             const r = db.cerrarTicket(data.folio);
-            if (r.ok) {
-                console.log(
-                    `Ticket DB ${r.yaCerrado ? 'ya estaba cerrado' : 'cerrado'}: folio=${data.folio}`
-                );
-            }
+            if (r.ok) cerrado = r.ticket;
         }
+        if (!cerrado) {
+            const r2 = db.cerrarTicketsAbiertosPorTelefono(dest);
+            if (r2.ok && r2.cerrados?.length) cerrado = r2.cerrados[0];
+        }
+        const folioFinal = cerrado?.folio ?? data.folio;
+        const nombreFinal = cerrado?.name || cerrado?.nombre || data.nombre;
+        const estadoFinal = cerrado?.estado || db.ESTADO_TICKETS.CERRADO;
         await enviar(dest, MENSAJE_TICKET_CERRADO, { forzar: true });
         const reporte = notificaciones.destino();
         if (reporte) {
             await enviar(
                 reporte,
-                `✅ Ticket cerrado.\nNúmero: ${data.telefono}\nFolio: ${data.folio}\nCliente: ${data.nombre}`,
+                `✅ Ticket cerrado en DB.\n` +
+                    `Folio: *${folioFinal}*\n` +
+                    `Name: *${nombreFinal}*\n` +
+                    `Estado: *${estadoFinal}*\n` +
+                    `Número: ${data.telefono}`,
                 { forzar: true }
             );
         }
-        console.log(`Ticket cerrado folio=${data.folio} tel=${data.telefono}`);
+        console.log(
+            `Ticket cerrado folio=${folioFinal} name=${nombreFinal} estado=${estadoFinal} tel=${data.telefono}`
+        );
         return true;
     }
 
     return false;
+}
+
+async function intentarConfirmarCierreAdmin(texto, destinosMsg) {
+    if (
+        !esperaConfirmCierre.size ||
+        !(
+            esConfirmSiCierro(texto) ||
+            esConfirmSoloReactivar(texto) ||
+            esConfirmSeguirAtendiendo(texto) ||
+            /folio\s*\d+/.test(texto)
+        )
+    ) {
+        return false;
+    }
+    let destinos = destinosMsg && destinosMsg.size ? destinosMsg : null;
+    const folioMatch = String(texto || '').match(/folio\s*(\d+)/);
+    if (folioMatch) {
+        for (const data of esperaConfirmCierre.values()) {
+            if (String(data.folio) === folioMatch[1]) {
+                destinos = data.destinos;
+                break;
+            }
+        }
+    } else if (!destinos || !pendienteCierreDe(destinos)) {
+        if (esperaConfirmCierre.size === 1) {
+            destinos = [...esperaConfirmCierre.values()][0].destinos;
+        } else if (destinosMsg && pendienteCierreDe(destinosMsg)) {
+            destinos = destinosMsg;
+        } else {
+            const folios = [...new Set([...esperaConfirmCierre.values()].map((d) => d.folio))].join(
+                ', '
+            );
+            const reporte = notificaciones.destino() || notificaciones.chatAdmin();
+            if (reporte) {
+                await enviar(
+                    reporte,
+                    `Hay varios chats apagados. Escribe *SI cierro folio X*, *reactivar folio X* o *seguir folio X*.\nFolios: ${folios}`,
+                    { forzar: true }
+                );
+            }
+            return true;
+        }
+    }
+    return destinos ? resolverConfirmacionCierre(texto, destinos) : false;
 }
 
 function elegirRespuesta(texto) {
@@ -840,7 +1314,10 @@ function elegirRespuesta(texto) {
         (t.includes('sitio web') ||
             t.includes('pagina web') ||
             t.includes('chatbot') ||
-            t.includes('automatizacion'))
+            t.includes('automatizacion') ||
+            t.includes('contenido') ||
+            t.includes('plan inicial') ||
+            (t.includes('ads') && (t.includes('facebook') || t.includes('instagram') || t.includes('contenido') || t.includes('plan'))))
     ) {
         const prod = buscarProducto(t);
         console.log('if -> producto', prod && prod.nombre);
@@ -872,7 +1349,9 @@ function elegirRespuesta(texto) {
 }
 
 async function enviar(destino, texto, opts = {}) {
-    if (!opts.forzar && estaPausado(destino)) {
+    // forzar = permite enviar a fam/exclusivos; respetarPausa = aún así calla si admin silenció el chat
+    const ignoraPausa = Boolean(opts.forzar) && !opts.respetarPausa;
+    if (!ignoraPausa && estaPausado(destino)) {
         console.log(`Envío bloqueado (chat pausado por admin): ${destino}`);
         return false;
     }
@@ -891,7 +1370,7 @@ async function enviar(destino, texto, opts = {}) {
                 if (ids.has(destino) || origen.from === destino) {
                     const chat = await origen.getChat();
                     if (chat) {
-                        if (!opts.forzar && estaPausado(chat.id?._serialized)) {
+                        if (!ignoraPausa && estaPausado(chat.id?._serialized)) {
                             console.log(
                                 `Envío bloqueado (chat pausado): ${chat.id?._serialized}`
                             );
@@ -907,6 +1386,8 @@ async function enviar(destino, texto, opts = {}) {
         if (!sent) sent = await client.sendMessage(destino, texto);
         const sid = sent?.id?._serialized;
         if (sid) idsEnviadosPorBot.add(sid);
+        const remoto = serializado(sent?.to || sent?.id?.remote);
+        if (remoto) ultimoEnvioBot.set(remoto, { body: texto, t: Date.now() });
         console.log('Respuesta enviada.');
         return true;
     } catch (err) {
@@ -1042,21 +1523,39 @@ async function manejarDarAltasAdmin(texto, _destino, id) {
     }
 }
 
+function encolarResponder(msg) {
+    const clave = msg.fromMe
+        ? `me:${serializado(msg.to || msg.id?.remote || msg.from)}`
+        : `in:${String(msg.from || '')}`;
+    const prev = colaResponder.get(clave) || Promise.resolve();
+    const next = prev.then(
+        () => responder(msg),
+        () => responder(msg)
+    );
+    colaResponder.set(clave, next.catch(() => {}));
+    return next;
+}
+
+
 async function responder(msg) {
-    const id = idMensaje(msg);
-    if (respondidos.has(id)) return;
+    if (yaRespondido(msg)) return;
 
     let texto = normalizar(msg.body);
     if (!texto) return;
 
+    if (yaRespondido(msg)) return;
+    marcarRespondido(msg);
+    const id = idMensaje(msg);
+
     if (!msg.fromMe) ultimoMsgCliente = msg;
 
     if (msg.fromMe) {
+        if (fueEnvioDelBot(msg)) return;
         notificaciones.registrarIdAdmin(msg.from);
 
         if (esComandoPausar(texto) || esComandoReanudar(texto)) {
             respondidos.add(id);
-            const destinos = await idsDeEsteMensaje(msg);
+            const destinos = destinosClienteReales(await idsDeEsteMensaje(msg));
             if (!destinos.size) {
                 console.log(
                     `hola que tal: no es este chat (from=${msg.from} to=${msg.to} remote=${msg.id?.remote})`
@@ -1064,27 +1563,52 @@ async function responder(msg) {
                 return;
             }
             if (esComandoReanudar(texto)) {
-                // No reanuda al instante: espera confirmación del admin (número + folio)
-                pausarChats(destinos, 'cerrar ticket (espera confirm)');
+                await pausarChatsEnriquecidos(destinos, 'cerrar ticket (espera confirm)');
                 await pedirConfirmacionCierreTicket(destinos);
                 return;
             }
-            pausarChats(destinos, 'hola que tal');
-            // Pequeña espera para cortar respuestas que ya iban en camino
+            await pausarYAvisarAdmin(destinos, 'hola que tal');
             await new Promise((r) => setTimeout(r, 400));
-            pausarChats(destinos, 'hola que tal (lock)');
+            await pausarChatsEnriquecidos(destinos, 'hola que tal (lock)');
             console.log(`Pausa SOLO este chat (hola que tal): ${[...destinos].join(',')}`);
             return;
         }
 
         if (idsEnviadosPorBot.has(id) || fueEnvioDelBot(msg)) return;
         const dest = chatId(msg);
-        const destinosMsg = await idsDeEsteMensaje(msg);
+        const destinosMsg = destinosClienteReales(await idsDeEsteMensaje(msg));
 
-        // Confirmación: ¿cierro ticket de X con folio Y?
-        if (destinosMsg.size && (await resolverConfirmacionCierre(texto, destinosMsg))) {
+        // Confirmación SI cierro / reactivar / seguir (también desde chat admin)
+        if (await intentarConfirmarCierreAdmin(texto, destinosMsg)) {
             respondidos.add(id);
             return;
+        }
+
+        const claveCitaAdmin = [msg.from, dest, notificaciones.destino()].find(
+            (x) => x && citas.tieneSesionAdmin(x)
+        );
+        if (claveCitaAdmin) {
+            respondidos.add(id);
+            const out = citas.manejarAdmin(claveCitaAdmin, msg.body);
+            if (out) {
+                const okC = await enviar(notificaciones.destino() || msg.from, out, {
+                    forzar: true
+                });
+                if (!okC) respondidos.delete(id);
+            }
+            return;
+        }
+
+        if (citas.tieneEsperaLlegada() && notificaciones.esAdmin(dest)) {
+            const outL = citas.manejarConfirmLlegadaAdmin(texto);
+            if (outL) {
+                respondidos.add(id);
+                const okLleg = await enviar(notificaciones.destino() || msg.from, outL, {
+                    forzar: true
+                });
+                if (!okLleg) respondidos.delete(id);
+                return;
+            }
         }
 
         const clavePago = [msg.from, dest, notificaciones.destino()].find(
@@ -1097,6 +1621,17 @@ async function responder(msg) {
                 const okP = await enviar(notificaciones.destino() || msg.from, out, { forzar: true });
                 if (!okP) respondidos.delete(id);
             }
+            return;
+        }
+
+        if (menusBot.quiereVerComandosBot(texto)) {
+            respondidos.add(id);
+            const okCmdBot = await enviar(
+                notificaciones.destino() || msg.from,
+                menusBot.textoComandosBot(),
+                { forzar: true }
+            );
+            if (!okCmdBot) respondidos.delete(id);
             return;
         }
 
@@ -1118,6 +1653,37 @@ async function responder(msg) {
                 { forzar: true }
             );
             if (!okCmd) respondidos.delete(id);
+            return;
+        }
+
+        if (quiereBotChats(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdmin(propio) && !notificaciones.esAdmin(msg.from)) {
+                return;
+            }
+            console.log('Admin: botchats (fromMe)');
+            const okBc = await enviar(
+                notificaciones.destino() || msg.from,
+                textoBotChats(),
+                { forzar: true }
+            );
+            if (!okBc) respondidos.delete(id);
+            return;
+        }
+
+        if (quiereHealthBot(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdmin(propio) && !notificaciones.esAdmin(msg.from)) {
+                return;
+            }
+            const okHb = await enviar(
+                notificaciones.destino() || msg.from,
+                textoHealthBot(),
+                { forzar: true }
+            );
+            if (!okHb) respondidos.delete(id);
             return;
         }
 
@@ -1244,6 +1810,85 @@ async function responder(msg) {
                 { forzar: true }
             );
             if (!okAgenda) respondidos.delete(id);
+            return;
+        }
+
+        if (citas.quiereHorariosDisponibles(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdmin(propio) && !notificaciones.esAdmin(msg.from)) {
+                return;
+            }
+            console.log('Admin: horarios disponibles (fromMe)', texto);
+            const okH = await enviar(
+                notificaciones.destino() || msg.from,
+                citas.textoHorariosDisponibles(texto),
+                { forzar: true }
+            );
+            if (!okH) respondidos.delete(id);
+            return;
+        }
+
+        if (citas.quiereAgregarCitaAdmin(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdmin(propio) && !notificaciones.esAdmin(msg.from)) {
+                await enviar(
+                    notificaciones.destino() || msg.from,
+                    'Solo un admin puede agregar citas manuales.',
+                    { forzar: true }
+                );
+                return;
+            }
+            const destCita = notificaciones.destino() || msg.from;
+            console.log('Admin: agregar cita manual (fromMe)');
+            const okA = await enviar(destCita, citas.iniciarAgregarCitaAdmin(destCita), {
+                forzar: true
+            });
+            if (!okA) respondidos.delete(id);
+            return;
+        }
+
+        if (citas.quiereChance(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdmin(propio) && !notificaciones.esAdmin(msg.from)) {
+                await enviar(
+                    notificaciones.destino() || msg.from,
+                    'Solo un admin puede usar el flujo *chance*.',
+                    { forzar: true }
+                );
+                return;
+            }
+            console.log('Admin: chance (fromMe)', texto);
+            const okCh = await enviar(
+                notificaciones.destino() || msg.from,
+                citas.iniciarChanceAdmin(notificaciones.destino() || msg.from, msg.body),
+                { forzar: true }
+            );
+            if (!okCh) respondidos.delete(id);
+            return;
+        }
+
+        if (citas.quiereCancelarBarbero(texto)) {
+            respondidos.add(id);
+            const propio = client.info?.wid?.user || '';
+            const puedeOperarBarberia =
+                menusBot.esBarberia() && (msg.fromMe || notificaciones.esAdmin(msg.from));
+            if (!notificaciones.esAdmin(propio) && !puedeOperarBarberia) {
+                await enviar(
+                    notificaciones.destino() || msg.from,
+                    'Solo el operador de barbería puede iniciar esa cancelación.',
+                    { forzar: true }
+                );
+                return;
+            }
+            const okCb = await enviar(
+                notificaciones.destino() || msg.from,
+                citas.iniciarCancelarBarberoAdmin(notificaciones.destino() || msg.from),
+                { forzar: true }
+            );
+            if (!okCb) respondidos.delete(id);
             return;
         }
 
@@ -1412,12 +2057,17 @@ async function responder(msg) {
             if (!target || (!numCmd && notificaciones.esAdmin(dest))) {
                 await enviar(
                     reporte,
-                    'chat del contacto *agregar fam*, o *fam 5512345678*.',
+                    'chat del contacto *agregar fam*, o usa *fam 5512345678* / *activar fambot 5512345678*.',
                     { forzar: true }
                 );
                 return;
             }
             const r = telfam.agregar(target);
+            if (r.ok && String(dest).endsWith('@lid')) {
+                const tel = numCmd || r.entry?.telefono;
+                if (tel) telfam.vincularLid(tel, dest);
+                else await enriquecerIdsConTelefono(new Set([dest]));
+            }
             await enviar(
                 reporte,
                 r.ok
@@ -1452,9 +2102,9 @@ async function responder(msg) {
 
         // Cualquier mensaje tuyo en el chat del cliente = bot se apaga SOLO ahí
         if (destinosMsg.size) {
-            pausarChats(destinosMsg, 'admin escribe en el chat');
+            await pausarYAvisarAdmin(destinosMsg, 'admin escribe en el chat');
             await new Promise((r) => setTimeout(r, 250));
-            pausarChats(destinosMsg, 'admin escribe (lock)');
+            await pausarChatsEnriquecidos(destinosMsg, 'admin escribe (lock)');
             console.log(`Admin en chat → bot silenciado: ${[...destinosMsg].join(',')}`);
         }
         return;
@@ -1470,10 +2120,14 @@ async function responder(msg) {
         console.log(`Grupo con mención: ${msg.from} autor=${msg.author || '—'}`);
         if (!texto) {
             respondidos.add(id);
+            if (chatEstaPausado(msg)) {
+                console.log(`Silencio (grupo pausado): ${msg.from}`);
+                return;
+            }
             await enviar(
                 msg.from,
                 '✨ ¿En qué te ayudo?\nEscribe *menú* o el número de la opción.',
-                { forzar: true }
+                { respetarPausa: true }
             );
             return;
         }
@@ -1481,9 +2135,13 @@ async function responder(msg) {
         return;
     }
 
-    const idsCliente = idsDeEsteChat(msg);
+    const idsCliente = await enriquecerIdsConTelefono(idsDeEsteChat(msg));
     const genAntes = generacionDeIds(idsCliente);
     const actor = enGrupo ? msg.author || msg.from : msg.from;
+    const pausado =
+        algunIdPausado(idsCliente) ||
+        algunIdPausado([actor]) ||
+        chatEstaPausado(msg);
 
     // Fam bot / exclusivos → bot familiar (no menú de negocio)
     if (
@@ -1498,46 +2156,41 @@ async function responder(msg) {
             console.log(`Exclusivo, sin bot: ${actor}`);
             return;
         }
+        // Misma regla que negocio: si tú escribes en ese chat, el bot se calla
+        if (pausado) {
+            console.log(`Fam bot silenciado (pausa admin): ${actor} → ${msg.from}`);
+            cancelarInactividad(msg.from);
+            return;
+        }
         if (enGrupo) {
             // En grupo, familia solo si mencionaron (ya validado)
         }
         console.log(`Fam bot: ${actor} → ${msg.from}`);
         const fam = fambot.manejar(actor, msg.body);
         if (fam) {
-            const okF = await enviar(msg.from, fam, { forzar: true });
+            const okF = await enviar(msg.from, fam, { forzar: true, respetarPausa: true });
             if (!okF) respondidos.delete(id);
         }
         return;
     }
 
     // Admin confirma cierre desde el chat de notificaciones (no fromMe en el cliente)
-    if (
-        notificaciones.esAdminPrincipal(msg.from) &&
-        esperaConfirmCierre.size &&
-        (esConfirmSiCierro(texto) ||
-            esConfirmSoloReactivar(texto) ||
-            esConfirmSeguirAtendiendo(texto) ||
-            /folio\s*\d+/.test(texto))
-    ) {
-        let destinos = null;
-        const folioMatch = texto.match(/folio\s*(\d+)/);
-        if (folioMatch) {
-            for (const data of esperaConfirmCierre.values()) {
-                if (String(data.folio) === folioMatch[1]) {
-                    destinos = data.destinos;
-                    break;
-                }
-            }
-        } else if (esperaConfirmCierre.size === 1) {
-            destinos = [...esperaConfirmCierre.values()][0].destinos;
-        }
-        if (destinos && (await resolverConfirmacionCierre(texto, destinos))) {
+    if (notificaciones.esAdminPrincipal(msg.from) && (await intentarConfirmarCierreAdmin(texto, null))) {
+        respondidos.add(id);
+        return;
+    }
+
+    if (notificaciones.esAdminPrincipal(msg.from) && citas.tieneEsperaLlegada()) {
+        const outL = citas.manejarConfirmLlegadaAdmin(texto);
+        if (outL) {
             respondidos.add(id);
+            const okLleg = await enviar(msg.from, outL, { forzar: true });
+            if (!okLleg) respondidos.delete(id);
             return;
         }
     }
 
-    if (chatEstaPausado(msg)) {
+    if (pausado || chatEstaPausado(msg) || algunIdPausado(idsCliente)) {
         respondidos.add(id);
         console.log(`Silencio, admin atiende: ${msg.from}`);
         return;
@@ -1546,7 +2199,14 @@ async function responder(msg) {
         if (menusBot.esEcoPropio(texto)) return;
     } else if (texto.includes('chatbot de ajustech')) return;
 
-    if (esSaludoInicio(texto)) {
+    if (
+        esSaludoInicio(texto) &&
+        !citas.tieneSesion(msg.from) &&
+        !citas.tieneSesionAdmin(msg.from) &&
+        !asesor.tieneSesion(msg.from) &&
+        !clientesbot.tieneSesion(msg.from) &&
+        !pagos.tieneSesion(msg.from)
+    ) {
         romperCiclo(msg.from);
         cancelarInactividad(msg.from);
         respondidos.add(id);
@@ -1598,8 +2258,9 @@ async function responder(msg) {
                 esperaAsesor.add(msg.from);
                 respuestaGracias =
                     '✨ Lamentamos no haberte ayudado del todo.\n\n' +
-                    '¿Gustas hablar con un asesor?\n' +
-                    'Escribe *SI* o *NO*.';
+                    (menusBot.esBarberia()
+                        ? mensajeAyudaBarberia()
+                        : '¿Gustas hablar con un asesor?\nEscribe *SI* o *NO*.');
             } else if (esConfirmacionContinuar(texto) || esAgradecimiento(texto)) {
                 console.log('if -> satisfecho, cierra ciclo');
                 romperCiclo(msg.from);
@@ -1650,6 +2311,11 @@ async function responder(msg) {
         if (texto === 'no' || esIntentoTerminar(texto)) {
             respondidos.add(id);
             console.log(`Ticket a encuesta: ${msg.from}`);
+            try {
+                db.cerrarTicketsAbiertosPorTelefono(msg.from);
+            } catch (_) {
+                /* ignore */
+            }
             const okNo = await enviar(msg.from, iniciarEncuesta(msg.from));
             if (!okNo) respondidos.delete(id);
             if (okNo) programarInactividad(msg.from);
@@ -1678,6 +2344,7 @@ async function responder(msg) {
     const enProceso =
         asesor.tieneSesion(msg.from) ||
         citas.tieneSesion(msg.from) ||
+        citas.tieneSesionAdmin(msg.from) ||
         clientesbot.tieneSesion(msg.from) ||
         pagos.tieneSesion(msg.from) ||
         esperaAsesor.has(msg.from) ||
@@ -1702,6 +2369,12 @@ async function responder(msg) {
             return;
         }
     }
+    if (menusBot.quiereVerComandosBot(texto)) {
+        respondidos.add(id);
+        const okCmdBot = await enviar(msg.from, menusBot.textoComandosBot());
+        if (!okCmdBot) respondidos.delete(id);
+        return;
+    }
     if (comandosAdmin.quiereVerComandos(texto)) {
         respondidos.add(id);
         if (!notificaciones.esAdminPrincipal(msg.from)) {
@@ -1715,6 +2388,19 @@ async function responder(msg) {
         console.log('Admin principal: ver comandos');
         const okCmd = await enviar(msg.from, comandosAdmin.checkComandos(msg.from));
         if (!okCmd) respondidos.delete(id);
+        return;
+    }
+    if (quiereBotChats(texto) && notificaciones.esAdmin(msg.from)) {
+        respondidos.add(id);
+        console.log('Admin: botchats');
+        const okBc = await enviar(msg.from, textoBotChats(), { forzar: true });
+        if (!okBc) respondidos.delete(id);
+        return;
+    }
+    if (quiereHealthBot(texto) && notificaciones.esAdmin(msg.from)) {
+        respondidos.add(id);
+        const okHb = await enviar(msg.from, textoHealthBot(), { forzar: true });
+        if (!okHb) respondidos.delete(id);
         return;
     }
     if (
@@ -1795,7 +2481,7 @@ async function responder(msg) {
         respondidos.add(id);
         const numCmd = telfam.extraerNumeroDeComando(texto);
         if (!numCmd) {
-            await enviar(msg.from, 'Para agregar: *fam 5512345678*');
+            await enviar(msg.from, 'Para agregar: *fam 5512345678* o *activar fambot 5512345678*');
             return;
         }
         const r = telfam.agregar(numCmd);
@@ -1880,7 +2566,11 @@ async function responder(msg) {
             console.log('if -> agenda admin');
             respuesta = citas.textoAgendaAdmin();
         } else {
-            respuesta = 'Escribe *mis citas* para ver tus citas.\n\n¿Gustas hablar con un asesor?\nEscribe *SI* o *NO*.';
+            respuesta =
+                'Escribe *mis citas* para ver tus citas.\n\n' +
+                (menusBot.esBarberia()
+                    ? mensajeAyudaBarberia()
+                    : '¿Gustas hablar con un asesor?\nEscribe *SI* o *NO*.');
             esperaAsesor.add(msg.from);
         }
         respondidos.add(id);
@@ -1888,6 +2578,66 @@ async function responder(msg) {
         const ok = await enviar(msg.from, respuesta);
         if (!ok) respondidos.delete(id);
         if (ok) programarInactividad(msg.from);
+        return;
+    }
+    if (citas.quiereHorariosDisponibles(texto)) {
+        respondidos.add(id);
+        if (!notificaciones.esAdmin(msg.from)) {
+            const okDen = await enviar(
+                msg.from,
+                'Ese comando es solo para admin.\nEscribe *3* o *horario* para el horario de atención.'
+            );
+            if (!okDen) respondidos.delete(id);
+            return;
+        }
+        console.log('Admin: horarios disponibles', texto);
+        const okH = await enviar(msg.from, citas.textoHorariosDisponibles(texto));
+        if (!okH) respondidos.delete(id);
+        return;
+    }
+    if (citas.quiereAgregarCitaAdmin(texto)) {
+        respondidos.add(id);
+        if (!notificaciones.esAdmin(msg.from)) {
+            const okDen = await enviar(
+                msg.from,
+                'Solo un admin puede agregar citas manuales.\nEscribe *5* o *agendar* para reservar la tuya.'
+            );
+            if (!okDen) respondidos.delete(id);
+            return;
+        }
+        console.log('Admin: agregar cita manual');
+        const okA = await enviar(msg.from, citas.iniciarAgregarCitaAdmin(msg.from));
+        if (!okA) respondidos.delete(id);
+        return;
+    }
+    if (citas.quiereChance(texto)) {
+        respondidos.add(id);
+        if (!notificaciones.esAdmin(msg.from)) {
+            const okDen = await enviar(
+                msg.from,
+                'Solo un admin puede usar *chance*.\nEscribe *5* o *agendar* si quieres reservar una cita.'
+            );
+            if (!okDen) respondidos.delete(id);
+            return;
+        }
+        console.log('Admin: chance', texto);
+        const okCh = await enviar(msg.from, citas.iniciarChanceAdmin(msg.from, msg.body));
+        if (!okCh) respondidos.delete(id);
+        return;
+    }
+    if (citas.quiereCancelarBarbero(texto)) {
+        respondidos.add(id);
+        const puedeOperarBarberia = menusBot.esBarberia() && (msg.fromMe || notificaciones.esAdmin(msg.from));
+        if (!notificaciones.esAdmin(msg.from) && !puedeOperarBarberia) {
+            const okDen = await enviar(
+                msg.from,
+                'Solo el operador de barbería puede iniciar esa cancelación.'
+            );
+            if (!okDen) respondidos.delete(id);
+            return;
+        }
+        const okCb = await enviar(msg.from, citas.iniciarCancelarBarberoAdmin(msg.from));
+        if (!okCb) respondidos.delete(id);
         return;
     }
     if (citas.quiereCancelarCitaAdmin(texto)) {
@@ -1928,6 +2678,9 @@ async function responder(msg) {
     if (!respuesta && citas.tieneSesion(msg.from)) {
         respuesta = citas.manejar(msg.from, msg.body);
     }
+    if (!respuesta && citas.tieneSesionAdmin(msg.from)) {
+        respuesta = citas.manejarAdmin(msg.from, msg.body);
+    }
     if (!respuesta && clientesbot.tieneSesion(msg.from)) {
         respuesta = clientesbot.manejar(msg.from, msg.body);
     }
@@ -1936,14 +2689,26 @@ async function responder(msg) {
     }
     if (!respuesta && esperaAsesor.has(msg.from)) {
         esperaAsesor.delete(msg.from);
-        if (esConfirmacionContinuar(texto) || texto.includes('asesor')) {
+        const nombreBarbero = barberoAyuda(texto);
+        if (nombreBarbero) {
+            console.log('if -> ayuda barberia por nombre');
+            respuesta = iniciarAyudaBarberia(msg.from, nombreBarbero);
+        } else if (esConfirmacionContinuar(texto) || texto.includes('asesor')) {
             console.log('if -> asesor desde fuera de menu');
-            respuesta = asesor.iniciar(msg.from);
+            respuesta = menusBot.esBarberia()
+                ? mensajeAyudaBarberia()
+                : asesor.iniciar(msg.from);
+            if (menusBot.esBarberia()) esperaAsesor.add(msg.from);
         } else if (esSaludoInicio(texto) || texto === 'menu') {
             console.log('if -> menu desde fuera de opciones');
             respuesta = textoMenu();
         } else if (menusBot.esNegacion(texto)) {
-            respuesta = 'De acuerdo. Escribe *menú* para ver las opciones, o *SI* para un asesor.';
+            respuesta = menusBot.esBarberia()
+                ? 'De acuerdo. Escribe *menú* para ver opciones o *mis citas* para revisar tus reservas.'
+                : 'De acuerdo. Escribe *menú* para ver las opciones, o *SI* para un asesor.';
+        } else if (menusBot.esBarberia()) {
+            respuesta = mensajeAyudaBarberia();
+            esperaAsesor.add(msg.from);
         }
     }
     if (!respuesta && esperaCitaCotizacion.has(msg.from)) {
@@ -1962,11 +2727,21 @@ async function responder(msg) {
     if (!respuesta) {
         if (citas.quiereMisCitas(texto)) {
             respuesta = citas.textoMisCitas(msg.from);
+        } else if (menusBot.esDemo() && !notificaciones.esAdmin(msg.from) && pagos.quiereVerMisPagos(texto)) {
+            respuesta = pagos.textoMisPagos(msg.from);
         } else if (citas.quiereCancelar(texto)) {
+            esperaCitaCotizacion.delete(msg.from);
             respuesta = citas.iniciarCancelar(msg.from);
+        } else if (
+            menusBot.esBarberia() &&
+            (texto === '7' || texto.includes('reagendar') || texto.includes('mover cita'))
+        ) {
+            respuesta = 'En esta barbería no manejamos reagendar.\n\nEscribe *6* para cancelar o *5* para sacar una cita nueva.';
         } else if (citas.quiereReagendar(texto)) {
+            esperaCitaCotizacion.delete(msg.from);
             respuesta = citas.iniciarReagendar(msg.from);
         } else if (citas.quiereAgendar(texto)) {
+            esperaCitaCotizacion.delete(msg.from);
             respuesta = citas.iniciar(msg.from);
         } else if (!menusBot.esDemo() && clientesbot.quiereYaSoyCliente(texto)) {
             console.log('if -> ya soy cliente');
@@ -1977,7 +2752,13 @@ async function responder(msg) {
             texto.includes('asesor')
         ) {
             console.log('if -> iniciar solicitud asesor');
-            respuesta = asesor.iniciar(msg.from);
+            const nombreBarbero = barberoAyuda(texto);
+            respuesta = menusBot.esBarberia()
+                ? (nombreBarbero
+                    ? iniciarAyudaBarberia(msg.from, nombreBarbero)
+                    : mensajeAyudaBarberia())
+                : asesor.iniciar(msg.from);
+            if (menusBot.esBarberia() && !nombreBarbero) esperaAsesor.add(msg.from);
         } else {
             respuesta = elegirRespuesta(msg.body);
             if (respuesta === RESPUESTAS.limitado) {
@@ -2000,7 +2781,10 @@ async function responder(msg) {
                 texto.includes('pagina web') ||
                 texto.includes('chatbot') ||
                 texto.includes('automatizacion') ||
-                texto.includes('automatizar')
+                texto.includes('automatizar') ||
+                texto.includes('contenido') ||
+                texto.includes('plan inicial') ||
+                texto.includes('ads')
             ) {
                 esperaCitaCotizacion.add(msg.from);
             }
@@ -2019,7 +2803,9 @@ async function responder(msg) {
     respuesta = conPreguntaTicket(msg.from, respuesta);
 
     if (
+        pausado ||
         chatEstaPausado(msg) ||
+        algunIdPausado(idsCliente) ||
         generacionDeIds(idsCliente) !== genAntes
     ) {
         console.log(`Respuesta abortada (admin en el chat): ${msg.from}`);
@@ -2220,7 +3006,7 @@ client.on('ready', () => {
     console.log(`[vinculacion][${CLIENT_ID}] Etiqueta: ${linea.label}`);
     console.log(`[vinculacion][${CLIENT_ID}] Método: ${usarCodigoEmparejamiento ? 'código de emparejamiento' : 'sesión/QR'}`);
     console.log('Hora México:', getTime());
-    console.log(mensajeEstadoHorario());
+    console.log(mensajeEstadoHorarioActual());
     console.log(
         menusBot.esDemo()
             ? `Menú demo: ${menusBot.resumen()}`
@@ -2234,7 +3020,7 @@ client.on('ready', () => {
     console.log(`Tabla ${db.tablaCitas()} (id | name | hora | dia | estado):`);
     console.table(db.listarFilas());
     console.log(`Recordatorio de citas: ${CITAS_RECORDATORIO} min antes`);
-    console.log(`Cierre por inactividad: ${INACTIVIDAD_MS / 60000} min. Luego pregunta si desean continuar (${CIERRE_ESPERA_MS / 60000} min).`);
+    console.log(`Cierre por inactividad: ${INACTIVIDAD_MS / 60000} min. Luego pregunta si concluyen/cierran el ticket (espera ${CIERRE_ESPERA_MS / 60000} min).`);
     console.log('Admin: *comandos* / *ver comandos* = lista de comandos admin.');
     console.log('Admin: *bots* / *lineas* = ver prendidos/apagados. *prender bot2 52155... Sucursal* / *apagar bot2*.');
     console.log('Admin: *agregar info* en un chat lo mete a la lista. *ver lista* la muestra. *enviar info* manda el boletín SOLO a esa lista.');
@@ -2243,10 +3029,14 @@ client.on('ready', () => {
     console.log('Admin: *fam 55...* / *agregar fam* | *quitar fam 55...*');
     console.log('Admin: *clientes* = tabla clientesbots (nombre, negocio, fecha de pago, pago anterior).');
     console.log('Admin: *registrar pagos* = pide nombre, folio y teléfono. *pagos* = lista.');
-    console.log('Admin: *citas* / *agenda* = agendadas. *concluidas* / *estado citas* / *citas concluidas*.');
+    console.log('Admin: *citas* / *agenda* = agendadas. *horarios* / *horarios hoy*. *agregar cita* = alta manual.');
+    console.log('Admin: *chance alex* / *chance juan* / *chance luis* = ocupa 15 min un espacio rápido.');
+    console.log('Admin: a la hora de la cita pregunta si llegó (*SI*/*OK* o *NO*). Si no llegó, pregunta si libera el espacio.');
+    console.log('Admin: *concluidas* / *estado citas* / *citas concluidas*.');
     console.log('Admin: *cancelar cita 5* / *cancelar citas 3 7* / *cancelarcitas 1,2* / *cancelar folio 5*.');
     console.log('Admin: *tickets* = abiertos y cerrados (solo tú).');
     console.log('Admin: *cerrar folio 5* / *cerrarfolios 1 2 3* = cerrar por folio.');
+    console.log('Admin: *botchats* / *chats pausados* = ver chats con bot apagado.');
     console.log('Admin: *hola que tal* (o cualquier mensaje tuyo) apaga el bot SOLO en ese chat.');
     console.log('Admin: al terminar *quedo pendiente de mi parte es todo* → te pregunta cerrar ticket (número + folio).');
     console.log('Admin: responde *SI cierro* | *NO solo reactivar* | *seguir*\n');
@@ -2274,12 +3064,15 @@ client.on('disconnected', (reason) => {
 
 client.on('message', async (msg) => {
     console.log(`[message][${CLIENT_ID}] ${msg.from} tipo=${msg.type} body=${JSON.stringify(msg.body)}`);
-    await responder(msg);
+    await encolarResponder(msg);
 });
 
 client.on('message_create', async (msg) => {
     console.log(`[create][${CLIENT_ID}] fromMe=${msg.fromMe} ${msg.from} body=${JSON.stringify(msg.body)}`);
-    await responder(msg);
+    // Incoming ya entra por `message`. Si también pasa por create, el ciclo de citas
+    // avanza dos pasos con un solo texto y se mandan mensajes duplicados.
+    if (!msg.fromMe) return;
+    await encolarResponder(msg);
 });
 
 console.log(`[vinculacion][${CLIENT_ID}] Llamando client.initialize()...`);

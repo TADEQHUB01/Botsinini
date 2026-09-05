@@ -9,6 +9,7 @@ const qrcode = require('qrcode-terminal');
 const pino = require('pino');
 const baileys = require('@whiskeysockets/baileys');
 const { asegurarAuthDir, safeBotId } = require('./auth');
+const { normalizarInbound, crearSender } = require('./bridge');
 
 const {
     default: makeWASocket,
@@ -73,6 +74,7 @@ async function createSock(opts = {}) {
         syncFullHistory: false,
         markOnlineOnConnect: false
     });
+    const sender = crearSender(sock);
 
     // Persistencia de sesión
     sock.ev.on('creds.update', saveCreds);
@@ -127,19 +129,21 @@ async function createSock(opts = {}) {
     sock.ev.on('messages.upsert', async ({ type, messages }) => {
         if (type !== 'notify') return;
         for (const msg of messages) {
-            if (msg.key?.fromMe) continue;
-            const jid = msg.key?.remoteJid || '';
-            const texto =
-                msg.message?.conversation ||
-                msg.message?.extendedTextMessage?.text ||
-                '';
+            const inbound = normalizarInbound(id, msg);
+            if (inbound.fromMe) continue;
+            const texto = inbound.body;
             if (!texto) continue;
-            console.log(`[baileys][${id}] msg ${jid}: ${JSON.stringify(texto).slice(0, 120)}`);
-            // TODO: conectar con bot.js / fambot / citas cuando se active Baileys
+            if (typeof opts.onMessage === 'function') {
+                await opts.onMessage(inbound, { sock, send: sender, id, label });
+                continue;
+            }
+            console.log(
+                `[baileys][${id}] msg ${inbound.chatId}: ${JSON.stringify(texto).slice(0, 120)}`
+            );
         }
     });
 
-    return { sock, saveCreds, authDir: dir, id, label, telefono };
+    return { sock, saveCreds, authDir: dir, id, label, telefono, send: sender };
 }
 
 module.exports = {

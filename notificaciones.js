@@ -138,6 +138,7 @@ function resumenCita(cita) {
         `Fecha: ${formatearFecha(cita.fecha)}\n` +
         `Hora: ${cita.hora}\n` +
         `Servicio: ${cita.servicio || '—'}\n` +
+        (cita.barbero ? `Barbero: ${cita.barbero}\n` : '') +
         `WhatsApp: ${cita.telefono}`
     );
 }
@@ -149,7 +150,8 @@ function mensajeCancelacionCliente(cita) {
         `Nombre: ${cita.nombre}\n` +
         `Fecha: ${formatearFecha(cita.fecha)}\n` +
         `Hora: ${cita.hora}\n` +
-        `Servicio: ${cita.servicio || '—'}\n\n` +
+        `Servicio: ${cita.servicio || '—'}\n` +
+        (cita.barbero ? `Barbero: ${cita.barbero}\n\n` : '\n') +
         'Si deseas agendar de nuevo, escribe *agendar* o *5*.'
     );
 }
@@ -192,7 +194,7 @@ async function avisarClienteCita(tipo, cita) {
     }
 }
 
-async function avisarCita(tipo, cita) {
+async function avisarCita(tipo, cita, opts = {}) {
     if (!cita) return false;
     const titulos = {
         nueva: '🔔 Nueva cita agendada',
@@ -201,13 +203,14 @@ async function avisarCita(tipo, cita) {
     };
     const titulo = titulos[tipo] || '🔔 Actualización de cita';
     const okAdmin = await avisar(`${titulo}\n\n${resumenCita(cita)}`);
-    if (tipo === 'cancelada') {
+    // Si el cliente acaba de cancelar en el chat, ya recibió la respuesta del ciclo.
+    if (tipo === 'cancelada' && opts.cliente !== false) {
         await avisarClienteCita('cancelada', cita);
     }
     return okAdmin;
 }
 
-function avisarAsesor({ from, telefono, nombre, descripcion, body, id }) {
+function avisarAsesor({ from, telefono, nombre, descripcion, body, id, barberoSolicitado }) {
     const chat = telefono || from;
     if (esAdmin(chat)) return Promise.resolve(false);
     return avisar(
@@ -215,6 +218,9 @@ function avisarAsesor({ from, telefono, nombre, descripcion, body, id }) {
             (id ? `Folio: ${id}\n` : '') +
             `Nombre: ${nombre || '—'}\n` +
             `WhatsApp: ${chat}\n` +
+            (barberoSolicitado && barberoSolicitado !== 'Un asesor'
+                ? `Barbero solicitado: ${barberoSolicitado}\n`
+                : '') +
             `Qué necesita: ${descripcion || body || '—'}\n\n` +
             'Si quieres atender tú, escribe *hola que tal* en ESE chat (o escribe cualquier cosa).\n' +
             'Eso apaga el bot SOLO ahí. Los demás chats siguen.\n' +

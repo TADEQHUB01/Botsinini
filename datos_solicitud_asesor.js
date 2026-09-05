@@ -2,6 +2,10 @@ const db = require('./db');
 const notificaciones = require('./notificaciones');
 
 const sesiones = new Map();
+const MENSAJE_INICIO_DEFAULT =
+    '✨ Claro, te contactamos con un asesor.\n\n' +
+    'Dime tu nombre.\n' +
+    'Escribe *salir* para volver al menú.';
 
 function tieneSesion(from) {
     return sesiones.has(from);
@@ -11,13 +15,14 @@ function cerrarSesion(from) {
     return sesiones.delete(from);
 }
 
-function iniciar(from) {
-    sesiones.set(from, { paso: 'nombre', datos: {} });
-    return (
-        '✨ Claro, te contactamos con un asesor.\n\n' +
-        'Dime tu nombre.\n' +
-        'Escribe *salir* para volver al menú.'
-    );
+function iniciar(from, opciones = {}) {
+    const meta = {
+        contactoLabel: opciones.contactoLabel || 'Un asesor',
+        mensajeInicio: opciones.mensajeInicio || MENSAJE_INICIO_DEFAULT,
+        primerPaso: opciones.primerPaso === 'descripcion' ? 'descripcion' : 'nombre'
+    };
+    sesiones.set(from, { paso: meta.primerPaso, datos: {}, meta });
+    return meta.mensajeInicio;
 }
 
 function manejar(from, textoOriginal) {
@@ -46,11 +51,29 @@ function manejar(from, textoOriginal) {
             return 'Escribe tu nombre, por favor.';
         }
         sesion.datos.nombre = nombre;
+        if (sesion.datos.descripcion) {
+            const contactoLabel = sesion.meta?.contactoLabel || 'Un asesor';
+            const solicitud = db.crearSolicitudAsesor({
+                telefono: from,
+                nombre: sesion.datos.nombre,
+                descripcion: sesion.datos.descripcion
+            });
+            sesiones.delete(from);
+            notificaciones.avisarAsesor({
+                ...solicitud,
+                barberoSolicitado: contactoLabel
+            });
+            console.log(
+                `Solicitud de asesor folio=${solicitud.id} nombre=${solicitud.nombre}`
+            );
+            return (
+                `✨ Listo, ${solicitud.nombre}. ${contactoLabel} te contactará.\n\n` +
+                `Folio: ${solicitud.id}\n` +
+                `Tu solicitud: ${solicitud.descripcion}`
+            );
+        }
         sesion.paso = 'descripcion';
-        return (
-            `Gracias, ${nombre}.\n\n` +
-            'Describe brevemente qué necesitas.'
-        );
+        return `Gracias, ${nombre}.\n\nDescribe brevemente qué necesitas.`;
     }
 
     if (sesion.paso === 'descripcion') {
@@ -59,21 +82,29 @@ function manejar(from, textoOriginal) {
             return 'Escribe una breve descripción de lo que necesitas.';
         }
         sesion.datos.descripcion = descripcion;
-        const solicitud = db.crearSolicitudAsesor({
-            telefono: from,
-            nombre: sesion.datos.nombre,
-            descripcion
-        });
-        sesiones.delete(from);
-        notificaciones.avisarAsesor(solicitud);
-        console.log(
-            `Solicitud de asesor folio=${solicitud.id} nombre=${solicitud.nombre}`
-        );
-        return (
-            `✨ Listo, ${solicitud.nombre}. Un asesor de Ajustech te contactará.\n\n` +
-            `Folio: ${solicitud.id}\n` +
-            `Tu solicitud: ${solicitud.descripcion}`
-        );
+        if (sesion.datos.nombre) {
+            const contactoLabel = sesion.meta?.contactoLabel || 'Un asesor';
+            const solicitud = db.crearSolicitudAsesor({
+                telefono: from,
+                nombre: sesion.datos.nombre,
+                descripcion
+            });
+            sesiones.delete(from);
+            notificaciones.avisarAsesor({
+                ...solicitud,
+                barberoSolicitado: contactoLabel
+            });
+            console.log(
+                `Solicitud de asesor folio=${solicitud.id} nombre=${solicitud.nombre}`
+            );
+            return (
+                `✨ Listo, ${solicitud.nombre}. ${contactoLabel} te contactará.\n\n` +
+                `Folio: ${solicitud.id}\n` +
+                `Tu solicitud: ${solicitud.descripcion}`
+            );
+        }
+        sesion.paso = 'nombre';
+        return 'Cuéntame tu nombre para pasarlo junto con tu mensaje.';
     }
 
     return 'Dime tu nombre o una breve descripción. Escribe *salir* para volver al menú.';

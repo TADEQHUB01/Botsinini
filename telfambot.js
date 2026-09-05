@@ -79,19 +79,40 @@ function sincronizarSeed() {
 
 function clave(entry) {
     if (typeof entry === 'string') return entry.trim();
-    return String(entry?.id || entry?.telefono || '').trim();
+    return String(entry?.id || entry?.telefono || entry?.lid || '').trim();
+}
+
+function esLid(id) {
+    return String(id || '').endsWith('@lid');
 }
 
 function mismaEntrada(a, b) {
-    const da = diez(clave(a));
-    const db = diez(clave(b));
+    const ka = clave(a);
+    const kb = clave(b);
+    if (ka && kb && ka === kb) return true;
+    const la = typeof a === 'object' ? String(a?.lid || '') : '';
+    const lb = typeof b === 'object' ? String(b?.lid || '') : '';
+    if (la && (la === kb || la === lb)) return true;
+    if (lb && lb === ka) return true;
+    if (esLid(ka) || esLid(kb)) return ka === kb;
+    const da = diez(ka);
+    const db = diez(kb);
     return da.length === 10 && da === db;
 }
 
 function esFamBot(idOrPhone) {
-    const d = diez(idOrPhone);
+    const raw = String(idOrPhone || '').trim();
+    if (!raw) return false;
+    const lista = leer();
+    if (lista.some((e) => e.id === raw || e.lid === raw)) return true;
+    // @lid sin mapeo: no usar últimos 10 dígitos (no son teléfono real)
+    if (esLid(raw)) return false;
+    const d = diez(raw);
     if (d.length < 10) return false;
-    return leer().some((e) => diez(clave(e)) === d);
+    return lista.some((e) => {
+        const ed = diez(e.telefono || clave(e));
+        return ed.length === 10 && ed === d;
+    });
 }
 
 function algunoFamBot(ids) {
@@ -102,9 +123,42 @@ function algunoFamBot(ids) {
 }
 
 function nombreDe(idOrPhone) {
+    const raw = String(idOrPhone || '').trim();
+    const lista = leer();
+    const porId = lista.find((x) => x.id === raw || x.lid === raw);
+    if (porId?.nombre) return porId.nombre;
     const d = diez(idOrPhone);
-    const e = leer().find((x) => diez(clave(x)) === d);
+    const e = lista.find((x) => diez(x.telefono || clave(x)) === d);
     return e?.nombre || '';
+}
+
+/** Guarda el @lid de WhatsApp junto al teléfono fam (para reconocer chats LID). */
+function vincularLid(telefonoOrId, lid) {
+    const lidS = String(lid || '').trim();
+    if (!esLid(lidS)) return { ok: false, error: 'LID inválido' };
+    const lista = leer();
+    const d = diez(telefonoOrId);
+    let idx = lista.findIndex((x) => x.lid === lidS || x.id === lidS);
+    if (idx < 0 && d.length === 10) {
+        idx = lista.findIndex((x) => diez(x.telefono || clave(x)) === d);
+    }
+    if (idx < 0) return { ok: false, error: 'Ese número no está en fam bot.' };
+    let cambio = false;
+    if (lista[idx].lid !== lidS) {
+        lista[idx].lid = lidS;
+        cambio = true;
+    }
+    if (d.length === 10 && diez(lista[idx].telefono || '') !== d) {
+        lista[idx].telefono = d;
+        lista[idx].id = `521${d}@c.us`;
+        cambio = true;
+    } else if (!lista[idx].id || (!String(lista[idx].id).includes('@') && d.length === 10)) {
+        lista[idx].id = `521${d}@c.us`;
+        cambio = true;
+    }
+    if (!cambio) return { ok: true, already: true, entry: lista[idx] };
+    guardar(lista);
+    return { ok: true, entry: lista[idx] };
 }
 
 function textoLista() {
@@ -120,13 +174,36 @@ function textoLista() {
     }
     const lineas = lista.map((e, i) => {
         const nombre = e.nombre ? `${e.nombre} — ` : '';
-        return `${i + 1}. ${nombre}${diez(clave(e))}`;
+        const tel = diez(e.telefono || '') || (esLid(e.id) ? '(solo LID)' : diez(clave(e)));
+        const lidOk = e.lid ? ' · lid✓' : '';
+        return `${i + 1}. ${nombre}${tel}${lidOk}`;
     });
     return `👨‍👩‍👧 Fam bot (${lista.length}):\n\n` + lineas.join('\n');
 }
 
 function agregar(id, nombre) {
-    const d = diez(id);
+    const raw = String(id || '').trim();
+    if (!raw) return { ok: false, error: 'Sin número/chat para agregar.' };
+
+    // Chat actual en formato @lid (WhatsApp privacy) — se guarda y luego se resuelve a teléfono
+    if (esLid(raw)) {
+        const entry = {
+            id: raw,
+            lid: raw,
+            telefono: '',
+            nombre: String(nombre || '').trim(),
+            agregadoEn: new Date().toISOString()
+        };
+        const lista = leer();
+        if (lista.some((x) => mismaEntrada(x, entry))) {
+            return { ok: false, error: 'Ese chat ya está en fam bot.' };
+        }
+        lista.push(entry);
+        guardar(lista);
+        return { ok: true, total: lista.length, entry };
+    }
+
+    const d = diez(raw);
     if (d.length !== 10) return { ok: false, error: 'Número inválido (10 dígitos).' };
     const entry = {
         id: `521${d}@c.us`,
@@ -172,7 +249,11 @@ function quiereAgregarFam(t) {
     return (
         s === 'agregar fam' ||
         s === 'agregar familia' ||
+        s === 'activar fambot' ||
+        s === 'encender fambot' ||
         s.startsWith('agregar fam ') ||
+        s.startsWith('activar fambot ') ||
+        s.startsWith('encender fambot ') ||
         s.startsWith('fam ') ||
         s.startsWith('familia ')
     );
@@ -204,6 +285,7 @@ module.exports = {
     esFamBot,
     algunoFamBot,
     nombreDe,
+    vincularLid,
     textoLista,
     agregar,
     quitar,

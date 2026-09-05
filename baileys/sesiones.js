@@ -19,6 +19,7 @@ const {
     Browsers,
     fetchLatestBaileysVersion
 } = baileys;
+const { normalizarInbound, crearSender } = require('./bridge');
 
 const activeSessions = new Map();
 
@@ -79,11 +80,13 @@ async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
         markOnlineOnConnect: false,
         syncFullHistory: false
     });
+    const sender = crearSender(sock);
 
     sock.ev.on('creds.update', saveCreds);
 
     const entry = {
         sock,
+        send: sender,
         id,
         phoneNumber: telefono,
         codigo: null,
@@ -139,6 +142,15 @@ async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
         });
 
         void solicitarCodigo();
+    });
+
+    sock.ev.on('messages.upsert', async ({ type, messages }) => {
+        if (type !== 'notify' || typeof opts.onMessage !== 'function') return;
+        for (const msg of messages) {
+            const inbound = normalizarInbound(id, msg);
+            if (inbound.fromMe || !inbound.body) continue;
+            await opts.onMessage(inbound, { sock, send: sender, id });
+        }
     });
 
     return entry;

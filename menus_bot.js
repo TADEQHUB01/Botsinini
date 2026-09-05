@@ -3,6 +3,10 @@
  * bot1 = Ajustech | bot2 = Demo Barbería | bot3 = Demo Spa | bot4 = plantilla
  */
 const phones = require('./phones');
+const buildAjustech = require('./menu_bot1_ajustech');
+const buildBarberia = require('./menu_bot2_barberia');
+const buildSpa = require('./menu_bot3_spa');
+const buildLinea = require('./menu_bot4_linea');
 
 const PERFIL_POR_BOT = Object.freeze({
     bot1: 'ajustech',
@@ -52,7 +56,10 @@ function labelDe(id = botId()) {
 
 function textoDeStock(stock) {
     return Object.values(stock)
-        .map((p) => `• ${p.nombre}: ${p.descripcion} — $${p.precio}`)
+        .map((p) => {
+            const precio = p.precioTexto || `$${p.precio}`;
+            return `• ${p.nombre}: ${p.descripcion} — ${precio}`;
+        })
         .join('\n');
 }
 
@@ -80,303 +87,19 @@ function respuestasComunes(marca) {
 }
 
 function perfilAjustech() {
-    const stock = {
-        '1': {
-            nombre: 'Automatización',
-            descripcion: 'Flujos y procesos para tu negocio',
-            precio: 3500,
-            keys: ['automatizacion', 'automatizar']
-        },
-        '2': {
-            nombre: 'Chatbot',
-            descripcion: 'Atención por WhatsApp 24/7',
-            precio: 2000,
-            keys: ['chatbot']
-        },
-        '3': {
-            nombre: 'Sitio web',
-            descripcion: 'Página profesional a la medida',
-            precio: 3500,
-            keys: ['sitio web', 'pagina web', 'pagina', 'web']
-        }
-    };
-    const marca = 'Ajustech';
-    return {
-        id: 'ajustech',
-        marca,
-        resumen: 'Sitios web, chatbots, automatizaciones y citas',
-        eco: ['chatbot de ajustech', 'ajustech'],
-        preguntaMarca: ['que es ajustech', 'de que se trata', 'a que se dedica', 'que ofrecen', 'quienes son'],
-        ctaProducto: '¿Te gustaría agendar una cita para cotizar? Escribe *SI* o *cotizar*.',
-        stock,
-        serviciosCita: [
-            { n: '1', nombre: 'Sitio web', keys: ['sitio web', 'pagina web', 'pagina', 'web'] },
-            { n: '2', nombre: 'Chatbot', keys: ['chatbot'] },
-            { n: '3', nombre: 'Automatización', keys: ['automatizacion', 'automatizar', 'automat'] }
-        ],
-        pideServicio: 'Escribe el servicio: web, chatbot o automatización.',
-        menu:
-            '✨ Hola, soy el chatbot de Ajustech. ¿En qué puedo ayudarte?\n\n' +
-            'Escribe el número o la palabra:\n' +
-            '1️⃣ 🛠️ Servicios\n' +
-            '2️⃣ 💲 Precios\n' +
-            '3️⃣ 🕰️ Horario\n' +
-            '4️⃣ 📞 Contacto\n' +
-            '5️⃣ 📅 Agendar cita\n' +
-            '6️⃣ 📅 Cancelar cita\n' +
-            '7️⃣ 📅 Reagendar cita\n\n' +
-            'Si te equivocaste, escribe *salir* para volver al menú.\n\n' +
-            'Si ya eres cliente, escribe *ya soy cliente*.',
-        boletin:
-            '✨ Aprovecha nuestros precios.\n\n' +
-            'Configuración de chatbot: *$2,000 MXN*\n' +
-            '(ahora da pena cobrarlo)\n' +
-            'Renta mensual: *$600 MXN*\n\n' +
-            'Sitios web se cotizan por separado.\n' +
-            'Pide un *asesor* para obtener una cotización.',
-        respuestas: {
-            ...respuestasComunes(marca),
-            descripcion:
-                '✨ Ajustech es una empresa de tecnología.\n\n' +
-                'Desarrollamos:\n' +
-                '• Sitios web\n' +
-                '• Chatbots\n' +
-                '• Automatizaciones para tu negocio\n\n' +
-                'Dime qué necesitas y te orientamos.',
-            servicios:
-                '✨ En Ajustech desarrollamos sitios web, chatbots y automatizaciones.\n\n' +
-                textoDeStock(stock) +
-                '\n\nDime qué necesitas y te orientamos.',
-            cotizacion:
-                '✨ ¿Te gustaría agendar una cita para realizar una cotización?\n\n' +
-                'Escribe *SI* para agendar o *NO* para continuar en el chat.',
-            precios:
-                '💰 *Precios de referencia Ajustech*\n\n' +
-                '🤖 *Chatbot*\n' +
-                '💵 Configuración: *$2000 MXN*\n' +
-                '💸 Renta mensual: *$600 MXN*\n' +
-                '🔥 ¡No pierdas más clientes!\n\n' +
-                '🌐 *Sitio web*\n' +
-                '💵 Desde *$3,500 MXN*\n\n' +
-                '⚙️ *Automatización*\n' +
-                '💵 *$3,500 MXN*\n\n' +
-                '📌 El costo final depende del proyecto.\n' +
-                'Escribe *cotizar* para agendar una cotización.',
-            horario:
-                '✨ Nuestro horario de atención es de lunes a viernes, de 9:00 a 18:00 (hora de México).',
-            contacto:
-                '✨ Puedes escribirnos por este chat o dejar tu nombre y correo. Un asesor de Ajustech te contactará.'
-        }
-    };
+    return buildAjustech();
 }
 
 function perfilBarberia() {
-    const stock = {
-        '1': {
-            nombre: 'Corte de cabello',
-            descripcion: 'Estilo clásico o moderno',
-            precio: 200,
-            keys: ['corte', 'cabello', 'pelo']
-        },
-        '2': {
-            nombre: 'Arreglo de barba',
-            descripcion: 'Perfilado y cuidado',
-            precio: 150,
-            keys: ['barba', 'perfilado']
-        },
-        '3': {
-            nombre: 'Afeitado clásico',
-            descripcion: 'Con toalla caliente',
-            precio: 150,
-            keys: ['afeitado', 'rasurar', 'rasurado']
-        }
-    };
-    const marca = 'Barbería';
-    return {
-        id: 'barberia',
-        marca,
-        resumen: 'Cortes, barba, afeitado y citas',
-        eco: ['chatbot de barberia', 'chatbot de la barberia', 'barberia demo'],
-        preguntaMarca: ['que es la barberia', 'que ofrecen', 'quienes son', 'de que se trata'],
-        ctaProducto: '¿Quieres agendar una cita para este servicio? Escribe *SI* o *cita*.',
-        stock,
-        serviciosCita: [
-            { n: '1', nombre: 'Corte de cabello', keys: ['corte', 'cabello', 'pelo'] },
-            { n: '2', nombre: 'Arreglo de barba', keys: ['barba', 'perfilado'] },
-            { n: '3', nombre: 'Afeitado clásico', keys: ['afeitado', 'rasurar'] }
-        ],
-        pideServicio: 'Escribe el servicio: corte, barba o afeitado.',
-        menu:
-            '✨ Hola, soy el chatbot de la barbería. ¿En qué puedo ayudarte?\n\n' +
-            'Escribe el número o la palabra:\n' +
-            '1️⃣ 💈 Servicios\n' +
-            '2️⃣ 💲 Precios\n' +
-            '3️⃣ 🕰️ Horario\n' +
-            '4️⃣ 📞 Contacto\n' +
-            '5️⃣ 📅 Agendar cita\n' +
-            '6️⃣ 📅 Cancelar cita\n' +
-            '7️⃣ 📅 Reagendar cita\n\n' +
-            'Si te equivocaste, escribe *salir* para volver al menú.',
-        boletin:
-            '💈 Promociones de la barbería:\n\n' +
-            '✂️ Corte + Barba: *$250 MXN*\n' +
-            '🪒 Afeitado clásico: *$150 MXN*\n' +
-            '💇 Corte caballero: *$200 MXN*\n\n' +
-            'Pregunta por paquetes o solicita un *asesor*.',
-        respuestas: {
-            ...respuestasComunes(marca),
-            descripcion:
-                '✨ Somos la barbería demo de Ajustech.\n\n' +
-                'Servicios:\n' +
-                '• Corte de cabello\n' +
-                '• Arreglo de barba\n' +
-                '• Afeitado clásico\n\n' +
-                'Escribe *5* para agendar o el número del servicio.',
-            servicios: '✨ Servicios de la barbería:\n\n' + textoDeStock(stock) + '\n\n¿Cuál te late? Escribe *5* para agendar.',
-            cotizacion:
-                '✨ ¿Agendamos tu cita?\n\n' +
-                'Escribe *SI* para agendar o *NO* para seguir en el chat.',
-            precios:
-                '💰 *Precios barbería*\n\n' +
-                '✂️ Corte de cabello: *$200 MXN*\n' +
-                '🧔 Arreglo de barba: *$150 MXN*\n' +
-                '🪒 Afeitado clásico: *$150 MXN*\n' +
-                '🔥 Corte + barba: *$250 MXN*\n\n' +
-                'Escribe *5* o *cita* para agendar.',
-            horario: '✨ Abrimos lunes a sábado, de 10:00 a 20:00 (hora de México). Domingo cerrado.'
-        }
-    };
+    return buildBarberia();
 }
 
 function perfilSpa() {
-    const stock = {
-        '1': {
-            nombre: 'Manicure',
-            descripcion: 'Cuidado y esmaltado de uñas',
-            precio: 200,
-            keys: ['manicure', 'unas', 'uñas', 'esmalte']
-        },
-        '2': {
-            nombre: 'Pedicure',
-            descripcion: 'Relajación y estética de pies',
-            precio: 250,
-            keys: ['pedicure', 'pies']
-        },
-        '3': {
-            nombre: 'Facial',
-            descripcion: 'Limpieza y relajación facial',
-            precio: 350,
-            keys: ['facial', 'cara', 'rostro']
-        },
-        '4': {
-            nombre: 'Masaje',
-            descripcion: 'Relajante o descontracturante',
-            precio: 500,
-            keys: ['masaje', 'relajante', 'descontracturante']
-        }
-    };
-    const marca = 'Spa & Estética';
-    return {
-        id: 'spa',
-        marca,
-        resumen: 'Manicure, pedicure, facial, masaje y citas',
-        eco: ['chatbot del spa', 'chatbot de spa', 'spa demo', 'estetica'],
-        preguntaMarca: ['que es el spa', 'que ofrecen', 'quienes son', 'de que se trata'],
-        ctaProducto: '¿Quieres agendar una cita para este servicio? Escribe *SI* o *cita*.',
-        menuPorProducto: true,
-        stock,
-        serviciosCita: [
-            { n: '1', nombre: 'Manicure', keys: ['manicure', 'unas'] },
-            { n: '2', nombre: 'Pedicure', keys: ['pedicure'] },
-            { n: '3', nombre: 'Facial', keys: ['facial'] },
-            { n: '4', nombre: 'Masaje', keys: ['masaje'] }
-        ],
-        pideServicio: 'Escribe el servicio: manicure, pedicure, facial o masaje.',
-        menu:
-            '✨ Hola, soy el chatbot del Spa & Estética. ¿En qué puedo ayudarte?\n\n' +
-            'Escribe el número o la palabra:\n' +
-            '1️⃣ 💅 Manicure\n' +
-            '2️⃣ 🦶 Pedicure\n' +
-            '3️⃣ 🌸 Facial\n' +
-            '4️⃣ 💆 Masaje\n' +
-            '5️⃣ 📅 Agendar cita\n' +
-            '6️⃣ ❌ Cancelar cita\n' +
-            '7️⃣ 🔄 Reagendar cita\n\n' +
-            'Si te equivocaste, escribe *salir* para volver al menú.',
-        boletin:
-            '💅✨ Promociones del spa:\n\n' +
-            '💅 Manicure + Pedicure: *$400 MXN*\n' +
-            '🌸 Facial relajante: *$350 MXN*\n' +
-            '💆 Masaje descontracturante: *$500 MXN*\n\n' +
-            'Pregunta por paquetes especiales o solicita un *asesor*.',
-        respuestas: {
-            ...respuestasComunes(marca),
-            descripcion:
-                '✨ Somos el spa demo de Ajustech.\n\n' +
-                'Servicios:\n' +
-                '• Manicure\n' +
-                '• Pedicure\n' +
-                '• Facial\n' +
-                '• Masaje\n\n' +
-                'Escribe el número del servicio o *5* para agendar.',
-            servicios: '✨ Servicios del spa:\n\n' + textoDeStock(stock) + '\n\n¿Cuál te late? Escribe el número o *5* para agendar.',
-            cotizacion:
-                '✨ ¿Agendamos tu cita?\n\n' +
-                'Escribe *SI* para agendar o *NO* para seguir en el chat.',
-            precios:
-                '💰 *Precios spa*\n\n' +
-                '💅 Manicure: *$200 MXN*\n' +
-                '🦶 Pedicure: *$250 MXN*\n' +
-                '🌸 Facial: *$350 MXN*\n' +
-                '💆 Masaje: *$500 MXN*\n' +
-                '🔥 Manicure + pedicure: *$400 MXN*\n\n' +
-                'Escribe *5* o *cita* para agendar.',
-            horario: '✨ Abrimos lunes a sábado, de 10:00 a 20:00 (hora de México). Domingo cerrado.'
-        }
-    };
+    return buildSpa();
 }
 
 function perfilLinea(id) {
-    const marca = labelDe(id);
-    const stock = {
-        '1': {
-            nombre: 'Servicio 1',
-            descripcion: 'Opción principal',
-            precio: 0,
-            keys: ['servicio 1']
-        }
-    };
-    return {
-        id: 'linea',
-        marca,
-        resumen: `Plantilla ${marca}`,
-        eco: [String(marca).toLowerCase()],
-        preguntaMarca: ['que ofrecen', 'quienes son'],
-        ctaProducto: '¿Agendamos? Escribe *SI* o *cita*.',
-        stock,
-        serviciosCita: [{ n: '1', nombre: 'Servicio general', keys: ['servicio'] }],
-        pideServicio: 'Escribe el servicio que necesitas.',
-        menu:
-            `✨ Hola, soy el chatbot de ${marca}. ¿En qué puedo ayudarte?\n\n` +
-            'Escribe el número o la palabra:\n' +
-            '1️⃣ Servicios\n' +
-            '2️⃣ Precios\n' +
-            '3️⃣ Horario\n' +
-            '4️⃣ Contacto\n' +
-            '5️⃣ Agendar cita\n' +
-            '6️⃣ Cancelar cita\n' +
-            '7️⃣ Reagendar cita\n\n' +
-            'Si te equivocaste, escribe *salir* para volver al menú.',
-        boletin: `✨ Aviso de ${marca}. Pide un *asesor* o escribe *5* para agendar.`,
-        respuestas: {
-            ...respuestasComunes(marca),
-            descripcion: `✨ Chatbot de ${marca}. Escribe *menú* para ver opciones.`,
-            servicios: `✨ Servicios de ${marca}. Escribe *5* para agendar.`,
-            cotizacion: '✨ ¿Agendamos? Escribe *SI* o *NO*.',
-            precios: `✨ Precios de ${marca}: pide un asesor o agenda con *5*.`,
-            horario: '✨ Horario: lunes a viernes, 9:00 a 18:00 (hora de México).'
-        }
-    };
+    return buildLinea(labelDe(id));
 }
 
 const FABRICAS = {
@@ -473,7 +196,8 @@ function resumen(id) {
 function textoProducto(p, id) {
     if (!p) return respuestas(id).servicios;
     const cta = perfil(id).ctaProducto;
-    return `✨ ${p.nombre}\n${p.descripcion}\nPrecio: $${p.precio}\n\n${cta}`;
+    const precio = p.precioTexto || `$${p.precio}`;
+    return `✨ ${p.nombre}\n${p.descripcion}\nPrecio: ${precio}\n\n${cta}`;
 }
 
 function buscarProducto(t, id) {
@@ -507,6 +231,84 @@ function textoPideServicio(id) {
     return perfil(id).pideServicio;
 }
 
+function esBarberia(id = botId()) {
+    return perfilId(id) === 'barberia';
+}
+
+function admiteReagendar(id = botId()) {
+    return !esBarberia(id);
+}
+
+function quiereVerComandosBot(t) {
+    const s = normalizar(t);
+    return (
+        s === 'ayuda' ||
+        s === 'help' ||
+        s === 'comandos bot' ||
+        s === 'menu bot' ||
+        s === 'menu comandos'
+    );
+}
+
+function textoComandosBot(id = botId()) {
+    const key = perfilId(id);
+    if (key === 'barberia') {
+        return (
+            '📋 *Comandos barbería*\n\n' +
+            '*Cliente*\n' +
+            '• hola / menu\n' +
+            '• 1 servicios\n' +
+            '• 2 precios\n' +
+            '• 3 horario\n' +
+            '• 4 contacto\n' +
+            '• 5 agendar cita\n' +
+            '• 6 cancelar cita\n' +
+            '• mis citas\n' +
+            '• cancelar 12\n' +
+            '• salir\n\n' +
+            '*Servicios*\n' +
+            '• barbería\n' +
+            '• tintes\n' +
+            '• cortes de pelo\n\n' +
+            '*Barberos*\n' +
+            '• alex\n' +
+            '• juan\n' +
+            '• luis\n\n' +
+            'Nota: *cortes de pelo* solo lo atienden *Alex* y *Juan*.\n' +
+            'En esta línea no hay *reagendar*.\n\n' +
+            'Si ocupas ayuda interna escribe *comandos admin*.'
+        );
+    }
+    if (key === 'spa') {
+        return (
+            '📋 *Comandos spa*\n\n' +
+            '• hola / menu\n' +
+            '• 1 manicure\n' +
+            '• 2 pedicure\n' +
+            '• 3 facial\n' +
+            '• 4 masaje\n' +
+            '• 5 agendar cita\n' +
+            '• 6 cancelar cita\n' +
+            '• 7 reagendar cita\n' +
+            '• mis citas\n' +
+            '• salir'
+        );
+    }
+    return (
+        '📋 *Comandos disponibles*\n\n' +
+        '• hola / menu\n' +
+        '• 1 servicios\n' +
+        '• 2 precios\n' +
+        '• 3 horario\n' +
+        '• 4 contacto\n' +
+        '• 5 agendar cita\n' +
+        '• 6 cancelar cita\n' +
+        '• 7 reagendar cita\n' +
+        '• mis citas\n' +
+        '• salir'
+    );
+}
+
 function resolverServicio(t, textoOriginal, id) {
     const s = normalizar(t);
     const lista = perfil(id).serviciosCita || [];
@@ -535,6 +337,10 @@ module.exports = {
     botId,
     perfilId,
     esDemo,
+    esBarberia,
+    admiteReagendar,
+    quiereVerComandosBot,
+    textoComandosBot,
     esAfirmacion,
     esNegacion,
     menuPorProducto,

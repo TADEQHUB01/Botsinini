@@ -12,6 +12,7 @@
 process.env.WA_CLIENT_ID = process.env.WA_CLIENT_ID || 'bot2';
 process.env.WA_BOT_LABEL = process.env.WA_BOT_LABEL || 'Demo Barbería';
 process.env.WA_BOT_PERFIL = process.env.WA_BOT_PERFIL || 'barberia';
+process.env.WA_TRANSPORT = process.env.WA_TRANSPORT || 'wwebjs';
 if (!process.env.WA_PAIRING) process.env.WA_PAIRING = '1';
 
 require('./bot.js');
