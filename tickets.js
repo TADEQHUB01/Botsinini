@@ -20,8 +20,8 @@ function lineaTicket(t) {
         .slice(0, 80);
     const cierre = t.cerradaEn ? `\n  Cerrado: ${t.cerradaEn}` : '';
     return (
-        `• Folio ${t.id} | ${t.estado}\n` +
-        `  ${t.nombre || '—'} — ${telCorto(t.telefono)}\n` +
+        `• Folio ${t.folio || t.id} | estado: ${t.estado}\n` +
+        `  name: ${t.name || t.nombre || '—'} — ${telCorto(t.telefono)}\n` +
         `  ${desc || '—'}\n` +
         `  Creado: ${t.creadaEn || '—'}${cierre}`
     );

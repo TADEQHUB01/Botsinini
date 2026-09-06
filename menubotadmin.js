@@ -11,6 +11,8 @@ function textoMenuAdmin() {
         `• admin bot2 / quitar admin bot2\n\n` +
         `*Citas*\n` +
         `• citas / agenda — agendadas (tabla de esta línea)\n` +
+        `• citas semana / agenda semana — citas de esta semana\n` +
+        `• citas mes / agenda mes — citas de este mes\n` +
         `• horarios / horarios hoy / horarios mañana — huecos libres\n` +
         `• agregar cita / añadir cita — alta manual (llamadas)\n` +
         `• (a la hora de la cita te pregunta si llegó; SI/OK o NO)\n` +
@@ -22,6 +24,7 @@ function textoMenuAdmin() {
         `• cancelar folio 5\n\n` +
         `*Clientes bot*\n` +
         `• clientes / ver clientes — tabla (nombre, negocio, fecha de pago, pago anterior)\n` +
+        `• registrar cliente — guarda nombre y teléfono para reutilizarlo en citas\n` +
         `• registrar pagos — pide nombre, folio y teléfono\n` +
         `• pagos — lista de pagos registrados\n\n` +
         `*Tickets*\n` +

@@ -10,3 +10,6 @@ pm2-apps/
 var/*
 !var/.gitkeep
 Botsinibananini/
+
+cd C:\Users\htade\Desktop\Botsinibananini
+npm start

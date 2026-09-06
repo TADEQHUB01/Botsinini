@@ -156,6 +156,19 @@ function mensajeCancelacionCliente(cita) {
     );
 }
 
+function mensajeNuevaCitaCliente(cita) {
+    return (
+        `✨ Tu cita fue *agendada*.\n\n` +
+        `Folio: ${cita.id}\n` +
+        `Nombre: ${cita.nombre}\n` +
+        `Fecha: ${formatearFecha(cita.fecha)}\n` +
+        `Hora: ${cita.hora}\n` +
+        `Servicio: ${cita.servicio || '—'}\n` +
+        (cita.barbero ? `Barbero: ${cita.barbero}\n\n` : '\n') +
+        'Si necesitas verla después, escribe *mis citas*.'
+    );
+}
+
 /** Avisa al cliente de la cita (usa telefono / folio / nombre de la cita). */
 async function avisarClienteCita(tipo, cita) {
     if (!cita || !enviarFn) return false;
@@ -176,6 +189,8 @@ async function avisarClienteCita(tipo, cita) {
     let texto = null;
     if (tipo === 'cancelada') {
         texto = mensajeCancelacionCliente(cita);
+    } else if (tipo === 'nueva') {
+        texto = mensajeNuevaCitaCliente(cita);
     } else {
         return false;
     }
@@ -204,8 +219,8 @@ async function avisarCita(tipo, cita, opts = {}) {
     const titulo = titulos[tipo] || '🔔 Actualización de cita';
     const okAdmin = await avisar(`${titulo}\n\n${resumenCita(cita)}`);
     // Si el cliente acaba de cancelar en el chat, ya recibió la respuesta del ciclo.
-    if (tipo === 'cancelada' && opts.cliente !== false) {
-        await avisarClienteCita('cancelada', cita);
+    if ((tipo === 'cancelada' || tipo === 'nueva') && opts.cliente !== false) {
+        await avisarClienteCita(tipo, cita);
     }
     return okAdmin;
 }

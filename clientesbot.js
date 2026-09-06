@@ -31,6 +31,11 @@ function quiereVerClientes(t) {
     );
 }
 
+function quiereRegistrarCliente(t) {
+    const s = normalizar(t);
+    return s === 'registrar cliente' || s === 'agregar cliente' || s === 'nuevo cliente';
+}
+
 function tieneSesion(from) {
     return sesiones.has(from);
 }
@@ -56,21 +61,32 @@ function textoFicha(c) {
     );
 }
 
+function textoFichaAgenda(c) {
+    const tel = String(c.telefono || '').replace(/\D/g, '');
+    const visible = tel ? tel.slice(-10) : '—';
+    return (
+        `📋 *Cliente registrado*\n\n` +
+        `Nombre: *${c.nombre || '—'}*\n` +
+        `Teléfono: *${visible}*\n` +
+        `Negocio: *${c.negocio || '—'}*`
+    );
+}
+
 function textoListaAdmin() {
-    const rows = db.listarClientesBots();
+    const rows = db.listarClientesAgenda();
     if (!rows.length) {
-        return '📋 *Clientes bot* — tabla vacía.\nCuando alguien escriba *ya soy cliente*, se guarda aquí.';
+        return '📋 *Clientes agenda* — tabla vacía.\nUsa *registrar cliente* para guardar nombre y teléfono.';
     }
     const body = rows
         .map(
             (c) =>
                 `• ${c.nombre || '—'}\n` +
+                `  Teléfono: ${String(c.telefono || '').replace(/\D/g, '').slice(-10) || '—'}\n` +
                 `  Negocio: ${c.negocio || '—'}\n` +
-                `  Fecha de pago: ${fechaBonita(c.fecha_pago)}\n` +
-                `  Pago anterior: ${c.pago_anterior || '—'}`
+                `  Notas: ${c.notas || '—'}`
         )
         .join('\n\n');
-    return `📋 *Clientes bot* (${rows.length})\n\n${body}`;
+    return `📋 *Clientes agenda* (${rows.length})\n\n${body}`;
 }
 
 function esVacioPagoAnterior(t) {
@@ -104,6 +120,15 @@ function iniciar(from) {
     );
 }
 
+function iniciarRegistroAdmin(from) {
+    sesiones.set(from, { paso: 'admin_nombre', datos: {}, modo: 'admin_registro' });
+    return (
+        '📋 *Registrar cliente*\n\n' +
+        'Nombre del cliente?\n' +
+        'Escribe *salir* para cancelar.'
+    );
+}
+
 function manejar(from, textoOriginal) {
     const sesion = sesiones.get(from);
     if (!sesion) return null;
@@ -116,6 +141,26 @@ function manejar(from, textoOriginal) {
     if (t.includes('menu') || t === 'hola' || t.includes('buenas')) {
         sesiones.delete(from);
         return null;
+    }
+
+    if (sesion.modo === 'admin_registro') {
+        if (sesion.paso === 'admin_nombre') {
+            const nombre = String(textoOriginal || '').trim();
+            if (nombre.length < 2) return 'Escribe el nombre completo del cliente.';
+            sesion.datos.nombre = nombre;
+            sesion.paso = 'admin_telefono';
+            return `Ok, *${nombre}*.\n\nTeléfono del cliente?\nEjemplo: *5512345678*`;
+        }
+        if (sesion.paso === 'admin_telefono') {
+            const tel = String(textoOriginal || '').replace(/\D/g, '');
+            if (tel.length < 10) return 'Número inválido. Ejemplo: *5512345678*.';
+            const r = db.upsertClienteAgenda({
+                telefono: `521${tel.slice(-10)}@c.us`,
+                nombre: sesion.datos.nombre
+            });
+            sesiones.delete(from);
+            return `✨ Cliente guardado.\n\n${textoFichaAgenda(r.cliente)}`;
+        }
     }
 
     if (sesion.paso === 'nombre') {
@@ -189,9 +234,11 @@ function manejar(from, textoOriginal) {
 module.exports = {
     quiereYaSoyCliente,
     quiereVerClientes,
+    quiereRegistrarCliente,
     tieneSesion,
     cerrarSesion,
     iniciar,
+    iniciarRegistroAdmin,
     manejar,
     textoListaAdmin,
     textoFicha

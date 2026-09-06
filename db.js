@@ -118,6 +118,18 @@ function sqlclientesbots() {
     )`;
 }
 
+function sqlClientesAgenda() {
+    return `
+    CREATE TABLE IF NOT EXISTS clientes_agenda (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telefono TEXT NOT NULL,
+        nombre TEXT NOT NULL DEFAULT '',
+        negocio TEXT NOT NULL DEFAULT '',
+        notas TEXT NOT NULL DEFAULT '',
+        actualizadoEn TEXT NOT NULL DEFAULT ''
+    )`;
+}
+
 function asegurarClientesBots() {
     sqlitePagos.exec(sqlclientesbots());
     const cols = columnasDeEn(sqlitePagos, 'clientesbots');
@@ -131,6 +143,22 @@ function asegurarClientesBots() {
     for (const [name, def] of extras) {
         if (!cols.includes(name)) {
             sqlitePagos.exec(`ALTER TABLE clientesbots ADD COLUMN ${name} ${def}`);
+        }
+    }
+}
+
+function asegurarClientesAgenda() {
+    sqlitePagos.exec(sqlClientesAgenda());
+    const cols = columnasDeEn(sqlitePagos, 'clientes_agenda');
+    const extras = [
+        ['nombre', "TEXT NOT NULL DEFAULT ''"],
+        ['negocio', "TEXT NOT NULL DEFAULT ''"],
+        ['notas', "TEXT NOT NULL DEFAULT ''"],
+        ['actualizadoEn', "TEXT NOT NULL DEFAULT ''"]
+    ];
+    for (const [name, def] of extras) {
+        if (!cols.includes(name)) {
+            sqlitePagos.exec(`ALTER TABLE clientes_agenda ADD COLUMN ${name} ${def}`);
         }
     }
 }
@@ -442,6 +470,31 @@ function migrarCifradoEnReposo() {
             }
         }
     }
+    if (tablasExistenEn(sqlitePagos, 'clientes_agenda')) {
+        const rows = sqlitePagos
+            .prepare(`SELECT id, telefono, nombre, negocio, notas FROM clientes_agenda`)
+            .all();
+        const upd = sqlitePagos.prepare(
+            `UPDATE clientes_agenda SET telefono = ?, nombre = ?, negocio = ?, notas = ? WHERE id = ?`
+        );
+        for (const row of rows) {
+            const telefono = isEncrypted(row.telefono)
+                ? row.telefono
+                : cifrarTelefono(row.telefono);
+            const nombre = isEncrypted(row.nombre) ? row.nombre : cifrarNombre(row.nombre);
+            const negocio = isEncrypted(row.negocio) ? row.negocio : cifrarTexto(row.negocio);
+            const notas = isEncrypted(row.notas) ? row.notas : cifrarTexto(row.notas);
+            if (
+                telefono !== row.telefono ||
+                nombre !== row.nombre ||
+                negocio !== row.negocio ||
+                notas !== row.notas
+            ) {
+                upd.run(telefono, nombre, negocio, notas, row.id);
+                n += 1;
+            }
+        }
+    }
     if (n) console.log(`DB: ${n} registro(s) cifrados con AES-256-GCM.`);
 }
 
@@ -455,6 +508,7 @@ function contarFilas(db, tabla) {
 
 function migrarPrivadoADbPagos() {
     asegurarClientesBots();
+    asegurarClientesAgenda();
     asegurarPagos();
 
     if (tablasExistenEn(sqlite, 'clientesbots')) {
@@ -488,6 +542,32 @@ function migrarPrivadoADbPagos() {
         }
         if (contarFilas(sqlitePagos, 'clientesbots') >= origen.length) {
             sqlite.exec('DROP TABLE IF EXISTS clientesbots');
+        }
+
+        const agendaN = contarFilas(sqlitePagos, 'clientes_agenda');
+        if (origen.length && agendaN < origen.length) {
+            const insAgenda = sqlitePagos.prepare(
+                `INSERT OR IGNORE INTO clientes_agenda
+                 (telefono, nombre, negocio, notas, actualizadoEn)
+                 VALUES (?, ?, ?, ?, ?)`
+            );
+            sqlitePagos.exec('BEGIN');
+            try {
+                for (const row of origen) {
+                    insAgenda.run(
+                        row.telefono || '',
+                        row.nombre || '',
+                        row.negocio || '',
+                        '',
+                        row.actualizadoEn || ''
+                    );
+                }
+                sqlitePagos.exec('COMMIT');
+                console.log(`DB: clientes_agenda inicializada desde clientesbots (${origen.length}).`);
+            } catch (err) {
+                sqlitePagos.exec('ROLLBACK');
+                throw err;
+            }
         }
     }
 
@@ -1200,6 +1280,18 @@ function mapClienteBot(row) {
     };
 }
 
+function mapClienteAgenda(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        telefono: descifrarCampo(row.telefono),
+        nombre: descifrarCampo(row.nombre),
+        negocio: descifrarCampo(row.negocio),
+        notas: descifrarCampo(row.notas),
+        actualizadoEn: row.actualizadoEn || ''
+    };
+}
+
 function clienteBotPorId(id) {
     return mapClienteBot(
         sqlitePagos.prepare(`SELECT * FROM clientesbots WHERE id = ?`).get(Number(id))
@@ -1245,6 +1337,133 @@ function clienteBotPorNombre(nombre) {
         }
     }
     return null;
+}
+
+function buscarClientesBots(nombre, limite = 5) {
+    const clave = normalizarNombreClave(nombre);
+    if (!clave || clave.length < 2) return [];
+    const vistos = new Set();
+    const out = [];
+    const rows = sqlitePagos.prepare(`SELECT * FROM clientesbots ORDER BY id DESC`).all();
+    for (const row of rows) {
+        const actual = mapClienteBot(row);
+        const nombreActual = normalizarNombreClave(actual?.nombre);
+        if (!nombreActual || !nombreActual.includes(clave)) continue;
+        if (vistos.has(actual.id)) continue;
+        vistos.add(actual.id);
+        out.push(actual);
+        if (out.length >= limite) break;
+    }
+    return out;
+}
+
+function clienteAgendaPorId(id) {
+    return mapClienteAgenda(
+        sqlitePagos.prepare(`SELECT * FROM clientes_agenda WHERE id = ?`).get(Number(id))
+    );
+}
+
+function clienteAgendaPorTelefono(telefono) {
+    if (!telefono) return null;
+    const exact = sqlitePagos
+        .prepare(`SELECT * FROM clientes_agenda WHERE telefono = ? ORDER BY id DESC LIMIT 1`)
+        .get(cifrarTelefono(telefono));
+    if (exact) return mapClienteAgenda(exact);
+
+    const diez = String(telefono).replace(/\D/g, '').slice(-10);
+    if (diez.length < 10) return null;
+    const rows = sqlitePagos.prepare(`SELECT * FROM clientes_agenda ORDER BY id DESC`).all();
+    for (const row of rows) {
+        const tel = descifrarCampo(row.telefono);
+        if (String(tel || '').replace(/\D/g, '').slice(-10) === diez) {
+            return mapClienteAgenda(row);
+        }
+    }
+    return null;
+}
+
+function clienteAgendaPorNombre(nombre) {
+    const clave = normalizarNombreClave(nombre);
+    if (!clave || clave.length < 2) return null;
+    const rows = sqlitePagos.prepare(`SELECT * FROM clientes_agenda ORDER BY id DESC`).all();
+    for (const row of rows) {
+        const actual = mapClienteAgenda(row);
+        if (normalizarNombreClave(actual?.nombre) === clave) {
+            return actual;
+        }
+    }
+    return null;
+}
+
+function buscarClientesAgenda(nombre, limite = 5) {
+    const clave = normalizarNombreClave(nombre);
+    if (!clave || clave.length < 2) return [];
+    const vistos = new Set();
+    const out = [];
+    const rows = sqlitePagos.prepare(`SELECT * FROM clientes_agenda ORDER BY id DESC`).all();
+    for (const row of rows) {
+        const actual = mapClienteAgenda(row);
+        const nombreActual = normalizarNombreClave(actual?.nombre);
+        if (!nombreActual || !nombreActual.includes(clave)) continue;
+        if (vistos.has(actual.id)) continue;
+        vistos.add(actual.id);
+        out.push(actual);
+        if (out.length >= limite) break;
+    }
+    return out;
+}
+
+function upsertClienteAgenda({ telefono, nombre, negocio, notas }) {
+    const now = new Date().toISOString();
+    const actual = clienteAgendaPorTelefono(telefono);
+    if (actual) {
+        sqlitePagos
+            .prepare(
+                `UPDATE clientes_agenda
+                 SET nombre = ?, negocio = ?, notas = ?, actualizadoEn = ?, telefono = ?
+                 WHERE id = ?`
+            )
+            .run(
+                cifrarNombre(nombre != null && String(nombre).trim() ? nombre : actual.nombre),
+                cifrarTexto(negocio != null && String(negocio).trim() ? negocio : actual.negocio),
+                cifrarTexto(notas != null && String(notas).trim() ? notas : actual.notas),
+                now,
+                cifrarTelefono(telefono),
+                actual.id
+            );
+        return { ok: true, creado: false, cliente: clienteAgendaPorId(actual.id) };
+    }
+
+    const info = sqlitePagos
+        .prepare(
+            `INSERT INTO clientes_agenda
+             (telefono, nombre, negocio, notas, actualizadoEn)
+             VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(
+            cifrarTelefono(telefono),
+            cifrarNombre(nombre || ''),
+            cifrarTexto(negocio || ''),
+            cifrarTexto(notas || ''),
+            now
+        );
+    return { ok: true, creado: true, cliente: clienteAgendaPorId(info.lastInsertRowid) };
+}
+
+function listarClientesAgenda() {
+    return sqlitePagos
+        .prepare(`SELECT * FROM clientes_agenda ORDER BY id DESC`)
+        .all()
+        .map((row) => {
+            const c = mapClienteAgenda(row);
+            return {
+                id: c.id,
+                nombre: c.nombre,
+                telefono: c.telefono,
+                negocio: c.negocio,
+                notas: c.notas
+            };
+        });
 }
 
 function upsertClienteBot({ telefono, nombre, negocio, fecha_pago, pago_anterior }) {
@@ -1440,6 +1659,8 @@ console.log('Tabla tickets (folio | name | estado):');
 console.table(listarTicketsFilas());
 console.log('Tabla clientesbots (nombre | negocio | fecha_pago | pago_anterior):');
 console.table(listarClientesBots());
+console.log('Tabla clientes_agenda (nombre | telefono | negocio | notas):');
+console.table(listarClientesAgenda());
 
 if (require.main === module) {
     console.log('citas.db listo (una tabla por bot).');
@@ -1493,8 +1714,15 @@ module.exports = {
     reagendarCita,
     upsertClienteBot,
     clienteBotPorNombre,
+    buscarClientesBots,
     clienteBotPorTelefono,
     clienteBotPorId,
+    upsertClienteAgenda,
+    clienteAgendaPorNombre,
+    buscarClientesAgenda,
+    clienteAgendaPorTelefono,
+    clienteAgendaPorId,
+    listarClientesAgenda,
     registrarPagoCliente,
     listarClientesBots,
     crearPagoRegistrado,

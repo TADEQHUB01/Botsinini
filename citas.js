@@ -219,7 +219,7 @@ function sesionCitaExpirada(sesion) {
 
 function clienteBarberRegistrado(from) {
     if (!esBarberia()) return null;
-    const cli = db.clienteBotPorTelefono(from);
+    const cli = db.clienteAgendaPorTelefono(from);
     if (!cli || !String(cli.nombre || '').trim()) return null;
     return cli;
 }
@@ -426,7 +426,7 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         const nombre = String(textoOriginal || '').trim();
         if (nombre.length < 2) return 'Escribe el nombre completo.';
         sesion.datos.nombre = nombre;
-        const cliente = db.clienteBotPorNombre(nombre);
+        const cliente = db.clienteAgendaPorNombre(nombre);
         const telRegistrado = telCitaWa(cliente?.telefono || '');
         if (telRegistrado) {
             sesion.datos.telefono = telRegistrado;
@@ -439,8 +439,48 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
                 'Escribe *hoy*, *mañana*, *lunes*, *viernes* o dd/mm/aaaa.'
             );
         }
+        const sugerencias = db.buscarClientesAgenda(nombre, 5);
+        if (sugerencias.length) {
+            sesion.paso = 'cliente_existente';
+            sesion.sugerencias = sugerencias.map((c) => c.id);
+            return (
+                `No encontré coincidencia exacta para *${nombre}*.\n\n` +
+                'Tal vez es uno de estos clientes:\n' +
+                sugerencias
+                    .map((c, i) => {
+                        const ult4 = String(c.telefono || '').replace(/\D/g, '').slice(-4) || '----';
+                        return `${i + 1}. ${c.nombre || '—'} · termina en ${ult4}`;
+                    })
+                    .join('\n') +
+                '\n\nEscribe el número si es uno de la lista, o escribe *nuevo* para capturar otro teléfono.'
+            );
+        }
         sesion.paso = 'telefono';
         return `Ok, *${nombre}*.\n\nTeléfono (10 dígitos)?\nEjemplo: 5512345678`;
+    }
+
+    if (sesion.paso === 'cliente_existente') {
+        if (t === 'nuevo' || t === 'nueva' || t === 'otro') {
+            sesion.paso = 'telefono';
+            delete sesion.sugerencias;
+            return `Ok, *${sesion.datos.nombre}*.\n\nTeléfono (10 dígitos)?\nEjemplo: 5512345678`;
+        }
+        const idx = Number(t);
+        const clienteId = Number.isFinite(idx) ? sesion.sugerencias?.[idx - 1] : null;
+        const cliente = clienteId ? db.clienteAgendaPorId(clienteId) : null;
+        const telRegistrado = telCitaWa(cliente?.telefono || '');
+        if (!cliente || !telRegistrado) {
+            return 'Escribe un número de la lista o *nuevo* para capturar el teléfono.';
+        }
+        sesion.datos.nombre = cliente.nombre || sesion.datos.nombre;
+        sesion.datos.telefono = telRegistrado;
+        delete sesion.sugerencias;
+        sesion.paso = 'fecha';
+        return (
+            `Ok, usaré a *${sesion.datos.nombre}*.\n\n` +
+            '¿Qué día?\n' +
+            'Escribe *hoy*, *mañana*, *lunes*, *viernes* o dd/mm/aaaa.'
+        );
     }
 
     if (sesion.paso === 'telefono') {
@@ -585,10 +625,11 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         const result = añadirCita(sesion.datos);
         sesionesAdmin.delete(from);
         if (!result.ok) return `⚠️ ${result.error}`;
-        db.upsertClienteBot({
+        db.upsertClienteAgenda({
             telefono: result.cita.telefono,
             nombre: result.cita.nombre
         });
+        notificaciones.avisarCita('nueva', result.cita).catch(() => {});
         console.log(
             `Cita manual DB folio=${result.cita.id} dia=${result.cita.fecha} hora=${result.cita.hora}`
         );
@@ -775,6 +816,14 @@ function quiereMisCitas(t) {
 
 function quiereAgendaAdmin(t) {
     return t === 'citas' || t === 'agenda';
+}
+
+function quiereAgendaSemanaAdmin(t) {
+    return t === 'citas semana' || t === 'agenda semana' || t === 'citas de la semana';
+}
+
+function quiereAgendaMesAdmin(t) {
+    return t === 'citas mes' || t === 'agenda mes' || t === 'citas del mes';
 }
 
 /** Admin: agregar cita / añadir cita (cuando llaman por teléfono). */
@@ -1068,6 +1117,57 @@ function textoAgendaAdmin() {
         lineas.join('\n\n') +
         '\n\nEscribe *concluidas* o *estado citas* para ver las que ya concluyeron.'
     );
+}
+
+function rangoSemanaActual() {
+    const hoy = fechaHoyISO();
+    const dia = diaSemanaISO(hoy);
+    const offsetInicio = dia === 0 ? -6 : 1 - dia;
+    const inicio = agregarDiasISO(hoy, offsetInicio);
+    const fin = agregarDiasISO(inicio, 6);
+    return { inicio, fin };
+}
+
+function rangoMesActual() {
+    const hoy = fechaHoyISO();
+    const [y, m] = hoy.split('-').map(Number);
+    const inicio = `${y}-${String(m).padStart(2, '0')}-01`;
+    const fin = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    return { inicio, fin };
+}
+
+function textoAgendaRangoAdmin(etiqueta, inicio, fin) {
+    const lista = db
+        .citasAgendadas()
+        .filter((c) => c.fecha >= inicio && c.fecha <= fin)
+        .sort((a, b) => `${a.fecha} ${a.hora}`.localeCompare(`${b.fecha} ${b.hora}`));
+    const bot = db.botIdActual();
+    if (!lista.length) {
+        return `📅 Sin citas agendadas para *${etiqueta}* en *${bot}*.\nRango: ${formatearFecha(inicio)} al ${formatearFecha(fin)}.`;
+    }
+    const lineas = lista.map((c) => {
+        return (
+            `• Folio ${c.id} | ${formatearFecha(c.fecha)} ${c.hora}\n` +
+            `  ${c.nombre} — ${c.servicio || '—'}${c.barbero ? ` | ${c.barbero}` : ''}\n` +
+            `  ${c.telefono}`
+        );
+    });
+    return (
+        `📅 Citas de *${etiqueta}* en *${bot}*\n` +
+        `Rango: ${formatearFecha(inicio)} al ${formatearFecha(fin)}\n` +
+        `Total: ${lista.length}\n\n` +
+        lineas.join('\n\n')
+    );
+}
+
+function textoAgendaSemanaAdmin() {
+    const { inicio, fin } = rangoSemanaActual();
+    return textoAgendaRangoAdmin('la semana', inicio, fin);
+}
+
+function textoAgendaMesAdmin() {
+    const { inicio, fin } = rangoMesActual();
+    return textoAgendaRangoAdmin('el mes', inicio, fin);
 }
 
 function textoCitasConcluidas() {
@@ -1382,7 +1482,7 @@ function manejar(from, textoOriginal) {
                 return 'Ese horario se ocupó. Escribe *agendar* para intentar otro.';
             }
             if (esBarberia()) {
-                db.upsertClienteBot({
+                db.upsertClienteAgenda({
                     telefono: from,
                     nombre: sesion.datos.nombre,
                     negocio: 'barberia'
@@ -1762,12 +1862,16 @@ module.exports = {
     quiereCancelarBarbero,
     quiereMisCitas,
     quiereAgendaAdmin,
+    quiereAgendaSemanaAdmin,
+    quiereAgendaMesAdmin,
     quiereAgregarCitaAdmin,
     quiereHorariosDisponibles,
     quiereCitasConcluidas,
     quiereCancelarCitaAdmin,
     manejarCancelarCitaAdmin,
     textoAgendaAdmin,
+    textoAgendaSemanaAdmin,
+    textoAgendaMesAdmin,
     textoCitasConcluidas,
     textoHorariosDisponibles,
     getHorariosDisponibles,

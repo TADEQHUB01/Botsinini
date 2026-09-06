@@ -1624,6 +1624,21 @@ async function responder(msg) {
             return;
         }
 
+        const claveCliente = [msg.from, dest, notificaciones.destino()].find(
+            (x) => x && clientesbot.tieneSesion(x)
+        );
+        if (claveCliente) {
+            respondidos.add(id);
+            const out = clientesbot.manejar(claveCliente, msg.body);
+            if (out) {
+                const okCl = await enviar(notificaciones.destino() || msg.from, out, {
+                    forzar: true
+                });
+                if (!okCl) respondidos.delete(id);
+            }
+            return;
+        }
+
         if (menusBot.quiereVerComandosBot(texto)) {
             respondidos.add(id);
             const okCmdBot = await enviar(
@@ -1690,6 +1705,27 @@ async function responder(msg) {
         if (checkbots.debeInterceptar(texto)) {
             console.log('Admin principal: dar altas (fromMe)', texto);
             await manejarDarAltasAdmin(texto, notificaciones.chatAdmin(), id);
+            return;
+        }
+
+        if (clientesbot.quiereRegistrarCliente(texto)) {
+            respondidos.add(id);
+            const chatSesion = msg.from;
+            const propio = client.info?.wid?.user || '';
+            if (!notificaciones.esAdminPrincipal(propio) && !notificaciones.esAdminPrincipal(msg.from)) {
+                await enviar(
+                    chatSesion,
+                    'Solo el admin principal puede registrar clientes.',
+                    { forzar: true }
+                );
+                return;
+            }
+            const okC = await enviar(
+                chatSesion,
+                clientesbot.iniciarRegistroAdmin(chatSesion),
+                { forzar: true }
+            );
+            if (!okC) respondidos.delete(id);
             return;
         }
 
@@ -1798,6 +1834,30 @@ async function responder(msg) {
                 { forzar: true }
             );
             if (!okC) respondidos.delete(id);
+            return;
+        }
+
+        if (citas.quiereAgendaSemanaAdmin(texto)) {
+            respondidos.add(id);
+            console.log('Admin pidió citas semana (fromMe)');
+            const okAgenda = await enviar(
+                notificaciones.destino() || msg.from,
+                citas.textoAgendaSemanaAdmin(),
+                { forzar: true }
+            );
+            if (!okAgenda) respondidos.delete(id);
+            return;
+        }
+
+        if (citas.quiereAgendaMesAdmin(texto)) {
+            respondidos.add(id);
+            console.log('Admin pidió citas mes (fromMe)');
+            const okAgenda = await enviar(
+                notificaciones.destino() || msg.from,
+                citas.textoAgendaMesAdmin(),
+                { forzar: true }
+            );
+            if (!okAgenda) respondidos.delete(id);
             return;
         }
 
@@ -2361,6 +2421,28 @@ async function responder(msg) {
         if (okSalir) programarInactividad(msg.from);
         return;
     }
+    if (asesor.tieneSesion(msg.from)) {
+        respuesta = asesor.manejar(msg.from, msg.body);
+    }
+    if (!respuesta && citas.tieneSesion(msg.from)) {
+        respuesta = citas.manejar(msg.from, msg.body);
+    }
+    if (!respuesta && citas.tieneSesionAdmin(msg.from)) {
+        respuesta = citas.manejarAdmin(msg.from, msg.body);
+    }
+    if (!respuesta && clientesbot.tieneSesion(msg.from)) {
+        respuesta = clientesbot.manejar(msg.from, msg.body);
+    }
+    if (!respuesta && pagos.tieneSesion(msg.from)) {
+        respuesta = pagos.manejar(msg.from, msg.body);
+    }
+    if (respuesta) {
+        respondidos.add(id);
+        const okSesion = await enviar(msg.from, respuesta);
+        if (!okSesion) respondidos.delete(id);
+        if (okSesion) programarInactividad(msg.from);
+        return;
+    }
     if (esComandoBoletin(texto)) {
         if (notificaciones.esAdmin(msg.from)) {
             respondidos.add(id);
@@ -2409,6 +2491,13 @@ async function responder(msg) {
     ) {
         console.log('Admin principal: dar altas', texto);
         await manejarDarAltasAdmin(texto, notificaciones.chatAdmin(), id);
+        return;
+    }
+    if (clientesbot.quiereRegistrarCliente(texto) && notificaciones.esAdminPrincipal(msg.from)) {
+        respondidos.add(id);
+        const okC = await enviar(msg.from, clientesbot.iniciarRegistroAdmin(msg.from));
+        if (!okC) respondidos.delete(id);
+        if (okC) programarInactividad(msg.from);
         return;
     }
     if (clientesbot.quiereVerClientes(texto) && notificaciones.esAdminPrincipal(msg.from)) {
@@ -2559,6 +2648,44 @@ async function responder(msg) {
         );
         if (!okC) respondidos.delete(id);
         if (okC) programarInactividad(msg.from);
+        return;
+    }
+    if (citas.quiereAgendaSemanaAdmin(texto)) {
+        if (notificaciones.esAdmin(msg.from)) {
+            console.log('if -> agenda semana admin');
+            respuesta = citas.textoAgendaSemanaAdmin();
+        } else {
+            respuesta =
+                'Escribe *mis citas* para ver tus citas.\n\n' +
+                (menusBot.esBarberia()
+                    ? mensajeAyudaBarberia()
+                    : '¿Gustas hablar con un asesor?\nEscribe *SI* o *NO*.');
+            esperaAsesor.add(msg.from);
+        }
+        respondidos.add(id);
+        console.log(`Respondiendo a ${msg.from} | texto="${msg.body}" | normalizado="${texto}"`);
+        const ok = await enviar(msg.from, respuesta);
+        if (!ok) respondidos.delete(id);
+        if (ok) programarInactividad(msg.from);
+        return;
+    }
+    if (citas.quiereAgendaMesAdmin(texto)) {
+        if (notificaciones.esAdmin(msg.from)) {
+            console.log('if -> agenda mes admin');
+            respuesta = citas.textoAgendaMesAdmin();
+        } else {
+            respuesta =
+                'Escribe *mis citas* para ver tus citas.\n\n' +
+                (menusBot.esBarberia()
+                    ? mensajeAyudaBarberia()
+                    : '¿Gustas hablar con un asesor?\nEscribe *SI* o *NO*.');
+            esperaAsesor.add(msg.from);
+        }
+        respondidos.add(id);
+        console.log(`Respondiendo a ${msg.from} | texto="${msg.body}" | normalizado="${texto}"`);
+        const ok = await enviar(msg.from, respuesta);
+        if (!ok) respondidos.delete(id);
+        if (ok) programarInactividad(msg.from);
         return;
     }
     if (citas.quiereAgendaAdmin(texto)) {
