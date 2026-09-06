@@ -274,7 +274,7 @@ function textoComandosBot(id = botId()) {
             '• alex\n' +
             '• juan\n' +
             '• luis\n\n' +
-            'Nota: *cortes de pelo* solo lo atienden *Alex* y *Juan*.\n' +
+            'Nota: *Barbería* la atienden *Alex* y *Juan*.\n' +
             'En esta línea no hay *reagendar*.\n\n' +
             'Si ocupas ayuda interna escribe *comandos admin*.'
         );

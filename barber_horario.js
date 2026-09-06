@@ -30,6 +30,10 @@ function esSabadoISO(iso) {
     return diaSemanaISO(iso) === 6;
 }
 
+function esDomingoISO(iso) {
+    return diaSemanaISO(iso) === 0;
+}
+
 function esViernesISO(iso) {
     return diaSemanaISO(iso) === 5;
 }
@@ -85,9 +89,13 @@ function aperturaSabado(fecha) {
     const data = leer();
     if (!fecha || !esSabadoISO(fecha)) return '';
     if (data.saturdayDate !== fecha) return '';
-    return data.saturdayOpenHour === '9' || data.saturdayOpenHour === '11'
+    return data.saturdayOpenHour === '11'
         ? `${data.saturdayOpenHour}:00`
         : '';
+}
+
+function aperturaDomingo(fecha) {
+    return fecha && esDomingoISO(fecha) ? '11:00' : '';
 }
 
 module.exports = {
@@ -96,6 +104,8 @@ module.exports = {
     marcarPregunta,
     fijarSabado,
     aperturaSabado,
+    aperturaDomingo,
     esSabadoISO,
+    esDomingoISO,
     esViernesISO
 };

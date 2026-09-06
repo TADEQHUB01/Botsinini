@@ -4,21 +4,23 @@ module.exports = function perfilBarberia() {
     const stock = {
         '1': {
             nombre: 'Barbería',
-            descripcion: 'Corte y arreglo básico',
-            precio: 150,
-            keys: ['barberia', 'barbería', 'barba', 'perfilado']
+            descripcion: 'Corte de cabello ' + 'corte y Barba',
+            keys: ['barberia', 'barbería', 'barba', 'corte', 'cabello', 'barber']
         },
         '2': {
-            nombre: 'Tintes',
+            nombre: 'Diseño de color',
             descripcion: 'Aplicación de tinte y acabado',
-            precio: 300,
-            keys: ['tinte', 'tintes', 'color']
+            keys: ['tinte', 'Diseño de color']
         },
         '3': {
-            nombre: 'Cortes de pelo',
-            descripcion: 'Corte de pelo con estilo',
-            precio: 220,
-            keys: ['corte', 'cabello', 'pelo', 'cortes']
+            nombre: 'Evaluación de cabello y asesoramiento',
+            descripcion: 'Evaluación de color y asesoría',
+            keys: ['Evaluación de color', 'asesoría de color']
+        },
+        '4': {
+            nombre: 'Cortes de cabello de dama',
+            descripcion: 'Cortes de pelo para dama',
+            keys: ['cortes de pelo', 'corte de pelo',]
         }
     };
     const marca = 'Barbería';
@@ -31,16 +33,18 @@ module.exports = function perfilBarberia() {
         ctaProducto: '¿Quieres agendar una cita para este servicio? Escribe *SI* o *cita*.',
         stock,
         serviciosCita: [
-            { n: '1', nombre: 'Barbería', keys: ['barberia', 'barbería', 'barba', 'perfilado'] },
-            { n: '2', nombre: 'Tintes', keys: ['tinte', 'tintes', 'color'] },
-            { n: '3', nombre: 'Cortes de pelo', keys: ['corte', 'cabello', 'pelo', 'cortes'] }
+            { n: '1', nombre: 'Barbería', keys: ['corte', 'barba y corte', 'barba'] },
+            { n: '2', nombre: 'Evaluación de color', keys: ['evaluación de color', 'evaluación del cabello'] },
+            { n: '3', nombre: 'Cortes de cabello de dama', keys: ['cortes de cabello de dama'] },
+            { n: '4', nombre: 'Diseño de color', keys: [ 'diseño de color'] }
+
         ],
-        pideServicio: 'Escribe el servicio: barbería, tintes o cortes de pelo.',
+        pideServicio: 'Escribe el servicio: barbería, Servicios de dama.',
         menu:
-            '💈✨ Hola, soy el chatbot de la barbería. ¿En qué puedo ayudarte?\n\n' +
+            '💈✨ Hola, un Gusto soy el chatbot de la barbería. ¿En qué puedo ayudarte?\n\n' +
             'Escribe el número o la palabra:\n' +
-            '1️⃣ 💈 Servicios\n' +
-            '2️⃣ ✂️ Precios\n' +
+            '1️⃣ 💈 Barbería\n' +
+            '2️⃣ ✂️ Servicios de Dama\n' +
             '3️⃣ 🕰️ Horario\n' +
             '4️⃣ 📞 Contacto\n' +
             '5️⃣ 🪑 Agendar cita\n' +
@@ -56,10 +60,10 @@ module.exports = function perfilBarberia() {
         respuestas: {
             ...respuestasComunes(marca),
             descripcion:
-                '💈 Somos la barbería de demo.\n\n' +
+                '💈 Barberia 2.0 Cerro de tapalpa.\n\n' +
                 'Servicios:\n' +
                 '• 💈 Barbería\n' +
-                '• 🎨 Tintes\n' +
+                '• 🎨 Servicios de dama\n' +
                 '• ✂️ Cortes de pelo\n\n' +
                 'Escribe *5* para agendar, *mis citas* para revisar tus reservas o *mis pagos* para tus pagos.',
             servicios:
@@ -69,19 +73,13 @@ module.exports = function perfilBarberia() {
             cotizacion:
                 '🪑 ¿Agendamos tu cita?\n\n' +
                 'Escribe *SI* para agendar o *NO* para seguir en el chat.',
-            precios:
-                '✂️ *Precios barbería*\n\n' +
-                '💈 Barbería: *$200 MXN*\n' +
-                '🎨 Tintes: *$300 MXN*\n' +
-                '✂️ Cortes de pelo: *$220 MXN*\n\n' +
-                'Escribe *5* o *cita* para agendar.',
-            horario: '💈 Abrimos de lunes a viernes, de 9:00 a 19:00 (hora de México).',
+                
             asesor:
                 'Si requieres ayuda, dime con quién quieres hablar:\n' +
                 '*Alex*, *Juan* o *Luis*.',
             contacto:
                 'Si requieres ayuda, escribe el nombre de quien buscas:\n' +
-                '*Alex*, *Juan* o *Luis*.'
+                '*Alex*, *Juan* o *Luis*'
         }
     };
 };

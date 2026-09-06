@@ -21,17 +21,32 @@ const {
 
 const { ESTADO_CITAS } = db;
 
+// ============================================================================
+// AJUSTECH / FLUJO COMPARTIDO
+// ============================================================================
 const sesiones = new Map();
 /** Admin: alta manual de citas (llaman por teléfono). */
 const sesionesAdmin = new Map();
 const CITA_TIMEOUT_MS = 2 * 60 * 1000;
-const BARBERIA_BUFFER_MIN = 5;
-const CHANCE_MINUTOS = 15;
+// const BARBERIA_BUFFER_MIN = 1;
+
+// ============================================================================
+// BARBERIA: configuración y reglas específicas
+// ============================================================================
+const DURACION_SERVICIO = {
+    CORTE: 20,
+    BARBA: 20,
+    BARBA_Y_CORTE: 40
+};
 const BARBEROS = Object.freeze([
-    { nombre: 'Alex', keys: ['alex'], servicios: ['Barbería', 'Tintes', 'Cortes de pelo'] },
-    { nombre: 'Juan', keys: ['juan'], servicios: ['Barbería', 'Tintes', 'Cortes de pelo'] },
-    { nombre: 'Luis', keys: ['luis'], servicios: ['Barbería', 'Tintes'] }
+    { nombre: 'Alex', keys: ['alex'], servicios: ['Barbería', 'Diseño de color', 'Evaluación de color'] },
+    { nombre: 'Juan', keys: ['juan'], servicios: ['Barbería'] },
+    { nombre: 'Luis', keys: ['luis'], servicios: ['Evaluación de color', 'Diseño de color'] }
 ]);
+const BARBEROS_CHANCE = Object.freeze(BARBEROS.filter((barbero) => barbero.servicios.includes('Barbería')));
+/**
+ * Flujo manual de chance: el barbero registra el servicio ocupado y se bloquea su duración.
+ */
 const chanceActivos = new Map();
 const chancePendientes = new Map();
 let esperaHorarioSabado = false;
@@ -67,8 +82,15 @@ function horaActualSlotMexico() {
         minute: '2-digit',
         hour12: false
     }).format(new Date());
-    const hh = String(ahora).split(':')[0] || '00';
-    return `${hh}:00`;
+    let [hh, mm] = String(ahora).split(':').map(Number);
+    if (!Number.isFinite(hh)) hh = 0;
+    if (!Number.isFinite(mm)) mm = 0;
+    const slotMin = Math.ceil(mm / 20) * 20;
+    if (slotMin === 60) {
+        hh = (hh + 1) % 24;
+        return `${String(hh).padStart(2, '0')}:00`;
+    }
+    return `${String(hh).padStart(2, '0')}:${String(slotMin).padStart(2, '0')}`;
 }
 
 function minutosActualesMexico() {
@@ -87,28 +109,61 @@ function horaAMinutos(hhmm) {
     return (hh || 0) * 60 + (mm || 0);
 }
 
-function horasDisponiblesPerfil() {
-    if (!esBarberia()) return horasDisponibles();
-    const aperturaSabado = barberHorario.aperturaSabado(fechaHoyISO());
-    if (aperturaSabado && barberHorario.esSabadoISO(fechaHoyISO())) {
-        const outSab = [];
-        for (let h = Number(aperturaSabado.slice(0, 2)); h < 19; h += 1) {
-            outSab.push(`${String(h).padStart(2, '0')}:00`);
-        }
-        return outSab;
-    }
+function bloquesCada20Minutos(inicio, fin) {
     const out = [];
-    for (let h = 9; h < 19; h += 1) {
-        out.push(`${String(h).padStart(2, '0')}:00`);
+    for (let min = inicio * 60; min < fin * 60; min += 20) {
+        const hh = Math.floor(min / 60);
+        const mm = min % 60;
+        out.push(`${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
     }
     return out;
 }
 
-function esHoraValidaPerfil(hhmm) {
+function servicioBarberia(servicio, textoOriginal) {
+    const texto = normalizarTexto(`${servicio || ''} ${textoOriginal || ''}`);
+    if (texto.includes('barba') && texto.includes('corte')) return 'Barba y corte';
+    if (texto.includes('barba')) return 'Barba';
+    if (texto.includes('corte')) return 'Corte';
+    if (texto.includes('diseno') && texto.includes('color')) return 'Diseño de color';
+    if (texto.includes('evaluacion') && texto.includes('color')) return 'Evaluación de color';
+    return 'Barbería';
+}
+
+// BARBERIA: duración de cada servicio para bloquear horarios.
+function duracionServicio(servicio) {
+    return normalizarTexto(servicio).includes('barba') && normalizarTexto(servicio).includes('corte')
+    ? DURACION_SERVICIO.BARBA_Y_CORTE
+    : DURACION_SERVICIO.CORTE;
+}
+
+// BARBERIA: horarios y disponibilidad propios del negocio.
+function horasDisponiblesPerfil() {
+    if (!esBarberia()) return horasDisponibles();
+    const aperturaSabado = barberHorario.aperturaSabado(fechaHoyISO());
+    if (aperturaSabado && barberHorario.esSabadoISO(fechaHoyISO())) {
+        return bloquesCada20Minutos(Number(aperturaSabado.slice(0, 2)), 18);
+    }
+    if (barberHorario.aperturaDomingo(fechaHoyISO())) {
+        return bloquesCada20Minutos(11, 14);
+    }
+    // Horario de lunes a viernes desactivado temporalmente.
+    // const out = [];
+    // for (let h = 11; h < 20; h += 1) {
+    //     out.push(`${String(h).padStart(2, '0')}:00`);
+    // }
+    // return out;
+    return [];
+}
+
+function esHoraValidaPerfil(hhmm, fecha = fechaHoyISO()) {
     const hh = parsearHora(hhmm) || hhmm;
     if (!hh) return false;
     if (!esBarberia()) return esHoraAtencion(hh);
-    return hh >= '09:00' && hh < '19:00' && hh.endsWith(':00');
+    if (barberHorario.esSabadoISO(fecha)) return hh >= '11:00' && hh < '18:00' && ['00', '20', '40'].includes(hh.slice(-2));
+    if (barberHorario.aperturaDomingo(fecha)) return hh >= '11:00' && hh < '14:00' && ['00', '20', '40'].includes(hh.slice(-2));
+    // Horario de lunes a viernes desactivado temporalmente.
+    // return hh >= '11:00' && hh < '20:00' && hh.endsWith(':00');
+    return false;
 }
 
 function barberoPorTexto(texto) {
@@ -116,9 +171,17 @@ function barberoPorTexto(texto) {
     return BARBEROS.find((b) => b.keys.some((k) => s.includes(k))) || null;
 }
 
+function barberoChancePorTexto(texto) {
+    const s = normalizarTexto(texto);
+    return BARBEROS_CHANCE.find((b) => b.keys.some((k) => s.includes(k))) || null;
+}
+
 function barberosPorServicio(servicio) {
     const serv = String(servicio || '').trim();
     if (!esBarberia()) return [];
+    if (['barberia', 'barba', 'corte', 'barba y corte'].includes(normalizarTexto(serv))) {
+        return BARBEROS.filter((b) => b.servicios.includes('Barbería'));
+    }
     return BARBEROS.filter((b) => b.servicios.includes(serv));
 }
 
@@ -141,21 +204,33 @@ function chanceActivoDe(barbero) {
     return item;
 }
 
-function barberoOcupadoPorChance(fecha, hora, barbero) {
+function barberoOcupadoPorChance(fecha, hora, barbero, duracionMin = 20) {
     if (!esBarberia()) return false;
     if (fecha !== fechaHoyISO()) return false;
     const activo = chanceActivoDe(barbero);
     if (!activo) return false;
-    return activo.slotHora === hora;
+    const inicio = horaAMinutos(hora);
+    const chanceInicio = horaAMinutos(activo.slotHora);
+    const chanceFin = chanceInicio + (activo.duracionMin || 20);
+    return inicio < chanceFin && inicio + duracionMin > chanceInicio;
 }
 
-function barberoDisponible(fecha, hora, barbero, exceptId) {
-    if (barberoOcupadoPorChance(fecha, hora, barbero)) return false;
-    return !db.slotOcupado(fecha, hora, exceptId, barbero);
+function barberoDisponible(fecha, hora, barbero, exceptId, duracionMin = 20) {
+    if (barberoOcupadoPorChance(fecha, hora, barbero, duracionMin)) return false;
+    if (!esBarberia()) return !db.slotOcupado(fecha, hora, exceptId, barbero);
+    const inicio = horaAMinutos(hora);
+    const fin = inicio + duracionMin;
+    return !db.citasPorFecha(fecha).some((cita) => {
+        if (cita.id === exceptId || cita.barbero !== barbero) return false;
+        const citaInicio = horaAMinutos(cita.hora);
+        const citaFin = citaInicio + duracionServicio(cita.servicio);
+        return inicio < citaFin && fin > citaInicio;
+    });
 }
 
 function fechaPermitida(fecha) {
     if (!esBarberia()) return !esFinDeSemanaISO(fecha);
+    if (barberHorario.aperturaDomingo(fecha)) return true;
     if (!barberHorario.esSabadoISO(fecha)) return !esFinDeSemanaISO(fecha);
     return Boolean(barberHorario.aperturaSabado(fecha));
 }
@@ -178,11 +253,9 @@ function siguienteFechaPorDia(textoOriginal) {
         lunes: 1,
         martes: 2,
         miercoles: 3,
-        miércoles: 3,
         jueves: 4,
         viernes: 5,
-        sabado: 6,
-        sábado: 6
+        sabado: 6
     };
     const objetivo = Object.entries(mapa).find(([nombre]) => t === nombre || t.includes(nombre));
     if (!objetivo) return null;
@@ -201,13 +274,15 @@ function parsearFechaFlexible(textoOriginal) {
 
 function horasDisponiblesEnFecha(fecha) {
     if (!esBarberia()) return horasDisponibles();
-    const aperturaSabado = barberHorario.aperturaSabado(fecha);
-    const inicio = aperturaSabado ? Number(aperturaSabado.slice(0, 2)) : 9;
-    const out = [];
-    for (let h = inicio; h < 19; h += 1) {
-        out.push(`${String(h).padStart(2, '0')}:00`);
+    const aperturaDomingo = barberHorario.aperturaDomingo(fecha);
+    if (aperturaDomingo) {
+        const outDom = [];
+        return bloquesCada20Minutos(Number(aperturaDomingo.slice(0, 2)), 14);
     }
-    return out;
+    const aperturaSabado = barberHorario.aperturaSabado(fecha);
+    const inicio = aperturaSabado ? Number(aperturaSabado.slice(0, 2)) : 11;
+    if (!barberHorario.esSabadoISO(fecha)) return [];
+    return bloquesCada20Minutos(inicio, 18);
 }
 
 function sesionCitaExpirada(sesion) {
@@ -266,8 +341,9 @@ function textoHorariosDisponibles(textoCmd) {
         return (
             `📅 ${formatearFecha(fecha)} no está disponible.\n` +
             (esBarberia()
-                ? 'La barbería abre de lunes a viernes, y el sábado solo si el barbero confirma horario.'
-                : 'Solo hay citas de lunes a viernes (9:00–17:00).')
+                ? 'La barbería atiende sábados de 11:00 a 18:00 y domingos de 11:00 a 14:00.'
+                : 'Solo hay citas de lunes a viernes (9:00–17:00).'
+            )
         );
     }
     const { horas } = getHorariosDisponibles(fecha, barbero?.nombre);
@@ -309,7 +385,7 @@ function textoHorariosDisponibles(textoCmd) {
     );
 }
 
-/** Alta directa en DB (admin / llamada). */
+// COMPARTIDO: alta directa en DB para Ajustech y barbería.
 function añadirCita({ nombre, telefono, fecha, hora, servicio, barbero }) {
     const nom = String(nombre || '').trim();
     const tel = telCitaWa(telefono);
@@ -328,7 +404,7 @@ function añadirCita({ nombre, telefono, fecha, hora, servicio, barbero }) {
                 : 'Fecha inválida (solo lunes a viernes).'
         };
     }
-    if (!hh || !esHoraValidaPerfil(hh)) {
+    if (!hh || !esHoraValidaPerfil(hh, dia)) {
         return { ok: false, error: `Hora inválida (${esBarberia() ? '9:00–19:00' : '9:00–17:00'}).` };
     }
     if (esFechaHoraPasada(dia, hh)) {
@@ -340,14 +416,17 @@ function añadirCita({ nombre, telefono, fecha, hora, servicio, barbero }) {
             return { ok: false, error: 'Barbero inválido para ese servicio.' };
         }
     }
-    if (db.slotOcupado(dia, hh, undefined, barber)) {
+    const ocupado = esBarberia()
+        ? !barberoDisponible(dia, hh, barber, undefined, duracionServicio(serv))
+        : db.slotOcupado(dia, hh, undefined, barber);
+    if (ocupado) {
         const libres = getHorariosDisponibles(dia, barber).horas;
         return {
             ok: false,
             error: `Horario ocupado. Libres: ${libres.join(', ') || 'ninguno'}`
         };
     }
-
+        // Guarda en la base de datos la cita capturada por el flujo administrativo.
     const result = db.crearCita({
         telefono: tel,
         nombre: nom,
@@ -372,17 +451,27 @@ function cerrarSesionAdmin(from) {
 }
 
 function iniciarAgregarCitaAdmin(from) {
-    sesionesAdmin.set(from, { tipo: 'alta', paso: 'nombre', datos: {} });
-    const hoy = getHorariosDisponibles(fechaHoyISO());
-    const tip =
-        hoy.horas.length > 0
-            ? `\nHoy libres: ${hoy.horas.join(', ')}`
-            : '\nHoy sin horarios libres — elige otro día en el flujo.';
+    // AJUSTECH: nombre, teléfono, fecha y servicio.
+    if (!esBarberia()) {
+        sesionesAdmin.set(from, { tipo: 'alta', paso: 'nombre', datos: {} });
+        return (
+            '📅 *Agregar cita* (manual / llamada)\n\n' +
+            'Nombre del cliente?\n' +
+            'Escribe *salir* para cancelar.'
+        );
+    }
+
+    // BARBERIA: servicio, cliente, fecha, hora y barbero.
+    sesionesAdmin.set(from, { tipo: 'alta', paso: 'servicio_inicial', datos: {} });
     return (
         '📅 *Agregar cita* (manual / llamada)\n\n' +
-        'Nombre del cliente?\n' +
-        'Escribe *salir* para cancelar.' +
-        tip
+        'Selecciona el servicio:\n' +
+        '1. Barba y corte\n' +
+        '2. Barba\n' +
+        '3. Diseño de color\n' +
+        '4. Corte\n' +
+        '5. Evaluación de color\n\n' +
+        'Escribe el número o el nombre del servicio.'
     );
 }
 
@@ -390,17 +479,20 @@ function quiereChance(t) {
     return normalizarTexto(t).startsWith('chance');
 }
 
+// ============================================================================
+// BARBERIA: flujo chance y selección manual de barbero
+// ============================================================================
 function iniciarChanceAdmin(from, textoOriginal) {
-    const barbero = barberoPorTexto(textoOriginal);
+    const barbero = barberoChancePorTexto(textoOriginal);
     sesionesAdmin.set(from, {
         tipo: 'chance',
-        paso: barbero ? 'nombre' : 'barbero',
+        paso: barbero ? 'servicio' : 'barbero',
         datos: barbero ? { barbero: barbero.nombre } : {}
     });
     if (barbero) {
-        return `Chance rápido para *${barbero.nombre}*.\n\nNombre del cliente?\nEscribe *salir* para cancelar.`;
+        return `*Chance* para *${barbero.nombre}*.\n\n¿Qué servicio se ocupó?\n1. *Corte*\n2. *Barba*\n3. *Barba y corte*`;
     }
-    return '¿Qué barbero se ocupó?\n1. Alex\n2. Juan\n3. Luis\n\nEscribe el nombre.';
+    return '¿Qué barbero se ocupó?\n1. *Alex*\n2. *Juan*\n\nEscribe el nombre o el número.';
 }
 
 function manejarAdmin(from, textoOriginal) {
@@ -422,6 +514,27 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         return 'Alta de cita cancelada.';
     }
 
+    if (sesion.paso === 'servicio_inicial') {
+        const servicios = {
+            '1': 'Barba y corte',
+            '2': 'Barba',
+            '3': 'Diseño de color',
+            '4': 'Corte',
+            '5': 'Evaluación de color'
+        };
+        const servicio =
+            servicios[t] ||
+            (t.includes('diseño') || t.includes('diseno')
+                ? 'Diseño de color'
+                : servicioBarberia(textoOriginal, textoOriginal));
+        if (!['barba y corte', 'barba', 'diseno de color', 'corte', 'evaluacion de color'].includes(normalizarTexto(servicio))) {
+            return 'Selecciona 1, 2, 3, 4 o 5, o escribe el nombre del servicio.';
+        }
+        sesion.datos.servicio = servicio;
+        sesion.paso = 'nombre';
+        return 'Nombre del cliente?\nEscribe *salir* para cancelar.';
+    }
+
     if (sesion.paso === 'nombre') {
         const nombre = String(textoOriginal || '').trim();
         if (nombre.length < 2) return 'Escribe el nombre completo.';
@@ -433,8 +546,8 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
             sesion.paso = 'fecha';
             const ult4 = String(cliente.telefono || '').replace(/\D/g, '').slice(-4) || '----';
             return (
-                `Ok, *${cliente.nombre || nombre}*.\n\n` +
-                `Ya encontré su teléfono registrado terminado en *${ult4}*.\n` +
+                'Ok, *' + (cliente.nombre || nombre) + '*\.\n\n' +
+                'Ya encontré su teléfono registrado terminado en *' + ult4 + '*.\n' +
                 '¿Qué día?\n' +
                 'Escribe *hoy*, *mañana*, *lunes*, *viernes* o dd/mm/aaaa.'
             );
@@ -444,26 +557,26 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
             sesion.paso = 'cliente_existente';
             sesion.sugerencias = sugerencias.map((c) => c.id);
             return (
-                `No encontré coincidencia exacta para *${nombre}*.\n\n` +
+                'No encontré coincidencia exacta para *' + nombre + '*.\n\n' +
                 'Tal vez es uno de estos clientes:\n' +
                 sugerencias
                     .map((c, i) => {
                         const ult4 = String(c.telefono || '').replace(/\D/g, '').slice(-4) || '----';
-                        return `${i + 1}. ${c.nombre || '—'} · termina en ${ult4}`;
+                        return i + 1 + '. ' + (c.nombre || '—') + ' · termina en ' + ult4;
                     })
                     .join('\n') +
                 '\n\nEscribe el número si es uno de la lista, o escribe *nuevo* para capturar otro teléfono.'
             );
         }
         sesion.paso = 'telefono';
-        return `Ok, *${nombre}*.\n\nTeléfono (10 dígitos)?\nEjemplo: 5512345678`;
+        return 'Ok, *' + nombre + '*.' + '\n\nTeléfono (10 dígitos)?\nEjemplo: 5512345678';
     }
 
     if (sesion.paso === 'cliente_existente') {
         if (t === 'nuevo' || t === 'nueva' || t === 'otro') {
             sesion.paso = 'telefono';
             delete sesion.sugerencias;
-            return `Ok, *${sesion.datos.nombre}*.\n\nTeléfono (10 dígitos)?\nEjemplo: 5512345678`;
+            return 'Ok, *' + sesion.datos.nombre + '*.\n\nTeléfono (10 dígitos)?\nEjemplo: 5512345678';
         }
         const idx = Number(t);
         const clienteId = Number.isFinite(idx) ? sesion.sugerencias?.[idx - 1] : null;
@@ -477,7 +590,7 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         delete sesion.sugerencias;
         sesion.paso = 'fecha';
         return (
-            `Ok, usaré a *${sesion.datos.nombre}*.\n\n` +
+            'Ok, usaré a *' + sesion.datos.nombre + '*.\n\n' +
             '¿Qué día?\n' +
             'Escribe *hoy*, *mañana*, *lunes*, *viernes* o dd/mm/aaaa.'
         );
@@ -521,7 +634,7 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
     if (sesion.paso === 'hora') {
         const hora = parsearHora(textoOriginal);
         if (!hora) return 'No entendí la hora. Ejemplo: 15:00';
-        if (!esHoraValidaPerfil(hora)) {
+        if (!esHoraValidaPerfil(hora, sesion.datos.fecha)) {
             return `Debe ser entre ${esBarberia() ? '9:00 y 19:00' : '9:00 y 17:00'}.`;
         }
         if (esFechaHoraPasada(sesion.datos.fecha, hora)) {
@@ -533,6 +646,21 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
             return `Ocupado.\nLibres: ${libres.join(', ') || 'ninguno'}`;
         }
         sesion.datos.hora = hora;
+        if (esBarberia() && sesion.datos.servicio) {
+            const duracionMin = duracionServicio(sesion.datos.servicio);
+            const disponibles = barberosPorServicio(sesion.datos.servicio).filter((b) =>
+                barberoDisponible(sesion.datos.fecha, sesion.datos.hora, b.nombre, undefined, duracionMin)
+            );
+            if (!disponibles.length) {
+                return 'No hay barberos libres para ese servicio en ese horario. Elige otra hora.';
+            }
+            sesion.paso = 'barbero';
+            return (
+                '¿Qué barbero lo atiende?\n' +
+                disponibles.map((b, i) => `${i + 1}. ${b.nombre}`).join('\n') +
+                '\n\nEscribe el nombre.'
+            );
+        }
         sesion.paso = 'servicio';
         if (menusBot.esDemo()) {
             return 'Servicio?\n' + menusBot.textoOpcionesServicio() + '\nO escribe el servicio.';
@@ -544,7 +672,7 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
             'O escribe el servicio.'
         );
     }
-
+    // Selección de servicio según el perfil del bot.
     if (sesion.paso === 'servicio') {
         let servicio = String(textoOriginal || '').trim();
         if (menusBot.esDemo()) {
@@ -569,10 +697,11 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         if (servicio.length < 2) {
             return 'Escribe el servicio (web, chatbot, automatización o contenido + ads).';
         }
-        sesion.datos.servicio = servicio;
+        sesion.datos.servicio = esBarberia() ? servicioBarberia(servicio, textoOriginal) : servicio;
         if (esBarberia()) {
+            const duracionMin = duracionServicio(sesion.datos.servicio);
             const disponibles = barberosPorServicio(servicio).filter((b) =>
-                barberoDisponible(sesion.datos.fecha, sesion.datos.hora, b.nombre)
+                barberoDisponible(sesion.datos.fecha, sesion.datos.hora, b.nombre, undefined, duracionMin)
             );
             if (!disponibles.length) {
                 return 'No hay barberos libres para ese servicio en ese horario. Elige otra hora.';
@@ -600,7 +729,13 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         if (!elegido || !opciones.some((b) => b.nombre === elegido.nombre)) {
             return 'Escribe Alex, Juan o Luis según el servicio.';
         }
-        if (!barberoDisponible(sesion.datos.fecha, sesion.datos.hora, elegido.nombre)) {
+        if (!barberoDisponible(
+            sesion.datos.fecha,
+            sesion.datos.hora,
+            elegido.nombre,
+            undefined,
+            duracionServicio(sesion.datos.servicio)
+        )) {
             return `${elegido.nombre} ya no está libre en ese horario. Elige otro barbero u otra hora.`;
         }
         sesion.datos.barbero = elegido.nombre;
@@ -654,18 +789,34 @@ function manejarChanceAdmin(from, textoOriginal) {
 
     if (sesion.paso === 'barbero') {
         const elegido = BARBEROS[Number(t) - 1] || barberoPorTexto(textoOriginal);
-        if (!elegido) return 'Escribe Alex, Juan o Luis.';
+        if (!elegido) return 'Escribe Alex, Juan ';
         sesion.datos.barbero = elegido.nombre;
+        sesion.paso = 'servicio';
+        return `Ok, *${elegido.nombre}*.\n\n¿Qué servicio se ocupó?\n1. *Corte*\n2. *Barba*\n3. *Barba y corte*`;
+    }
+
+    if (sesion.paso === 'servicio') {
+        const opciones = {
+            '1': 'Corte',
+            '2': 'Barba',
+            '3': 'Barba y corte'
+        };
+        const servicio = opciones[t] || servicioBarberia(textoOriginal, textoOriginal);
+        if (!['corte', 'barba', 'barba y corte'].includes(normalizarTexto(servicio))) {
+            return 'Escribe *corte*, *barba* o *barba y corte*.';
+        }
+        sesion.datos.servicio = servicio;
         sesion.paso = 'nombre';
-        return `Ok, *${elegido.nombre}*.\n\nNombre del cliente?`;
+        return 'Nombre del cliente (opcional)?\nEscribe *omitir* para activar el *chance*.';
     }
 
     if (sesion.paso === 'nombre') {
-        const nombre = String(textoOriginal || '').trim();
-        if (nombre.length < 2) return 'Escribe el nombre del cliente.';
+        const nombre = t === 'omitir' ? 'Sin nombre' : String(textoOriginal || '').trim();
+        if (nombre.length < 2) return 'Escribe el nombre del cliente u *omitir*.';
         const barber = sesion.datos.barbero;
-        if (!barber) return 'Primero indica el barbero: Alex, Juan o Luis.';
-        const hasta = Date.now() + CHANCE_MINUTOS * 60000;
+        const servicio = sesion.datos.servicio;
+        const duracionMin = duracionServicio(servicio);
+        const hasta = Date.now() + duracionMin * 60000;
         const hora = new Date(hasta).toLocaleTimeString('en-GB', {
             hour: '2-digit',
             minute: '2-digit',
@@ -679,19 +830,22 @@ function manejarChanceAdmin(from, textoOriginal) {
             hasta,
             horaActual: hora,
             slotHora: horaActualSlotMexico(),
-            avisoEnviado: false
+            avisoEnviado: false,
+            servicio,
+            duracionMin
         };
         chanceActivos.set(chanceClave(barber), item);
         sesionesAdmin.delete(from);
         return (
-            `Chance activo para *${barber}*.\n` +
-            `Cliente: *${nombre}*\n` +
-            `Espacio ocupado por ${CHANCE_MINUTOS} min.\n` +
+            `*Chance activo* para *${barber}*.\n` +
+            `*Cliente:* ${nombre === 'Sin nombre' ? '*Sin nombre*' : `*${nombre}*`}\n` +
+            `*Servicio:* *${servicio}*\n` +
+            `*Espacio ocupado:* *${duracionMin} min.*\n` +
             `Se preguntará al terminar si ya quedó libre.`
         );
     }
 
-    return 'Escribe *chance alex*, *chance juan* o *chance luis*.';
+    return 'Escribe *chance alex* o *chance juan*.';
 }
 
 function quiereCancelarBarbero(t) {
@@ -714,8 +868,8 @@ function manejarCancelarBarberoAdmin(from, textoOriginal) {
     }
 
     if (sesion.paso === 'barbero') {
-        const elegido = BARBEROS[Number(t) - 1] || barberoPorTexto(textoOriginal);
-        if (!elegido) return 'Escribe Alex, Juan o Luis.';
+        const elegido = BARBEROS_CHANCE[Number(t) - 1] || barberoChancePorTexto(textoOriginal);
+        if (!elegido) return 'Escribe Alex, Juan o el número 1 o 2.';
         const lista = db.citasAgendadas().filter((c) => normalizarTexto(c.barbero) === normalizarTexto(elegido.nombre));
         if (!lista.length) {
             sesionesAdmin.delete(from);
@@ -1008,6 +1162,9 @@ function iniciarReagendar(from) {
 }
 
 function empezarReagendar(from, cita) {
+    if (esBarberia()) {
+        return 'En esta barbería no está disponible reagendar. Si necesitas moverla, cancélala con *6* y agenda otra con *5*.';
+    }
     sesiones.set(from, {
         paso: 'fecha',
         modo: 'reagendar',
@@ -1337,7 +1494,7 @@ function manejar(from, textoOriginal) {
         if (!hora) {
             return 'No entendí la hora. Ejemplo: 15:00';
         }
-        if (!esHoraValidaPerfil(hora)) {
+        if (!esHoraValidaPerfil(hora, sesion.datos.fecha)) {
             return `La cita debe ser entre ${esBarberia() ? '9:00 y 19:00' : '9:00 y 17:00'}.`;
         }
         if (esFechaHoraPasada(sesion.datos.fecha, hora)) {
@@ -1409,10 +1566,11 @@ function manejar(from, textoOriginal) {
                 ? menusBot.textoPideServicio()
                 : 'Escribe el servicio: web, chatbot, automatización o contenido + ads.';
         }
-        sesion.datos.servicio = servicio;
+        sesion.datos.servicio = esBarberia() ? servicioBarberia(servicio, textoOriginal) : servicio;
         if (esBarberia()) {
+            const duracionMin = duracionServicio(sesion.datos.servicio);
             const disponibles = barberosPorServicio(servicio).filter((b) =>
-                barberoDisponible(sesion.datos.fecha, sesion.datos.hora, b.nombre, sesion.citaId)
+                barberoDisponible(sesion.datos.fecha, sesion.datos.hora, b.nombre, sesion.citaId, duracionMin)
             );
             if (!disponibles.length) {
                 return 'No hay barberos libres para ese servicio en ese horario. Elige otra hora.';
@@ -1439,7 +1597,13 @@ function manejar(from, textoOriginal) {
         if (!elegido || !opciones.some((b) => b.nombre === elegido.nombre)) {
             return 'Ese barbero no aplica para ese servicio. Elige Alex, Juan o Luis.';
         }
-        if (!barberoDisponible(sesion.datos.fecha, sesion.datos.hora, elegido.nombre, sesion.citaId)) {
+        if (!barberoDisponible(
+            sesion.datos.fecha,
+            sesion.datos.hora,
+            elegido.nombre,
+            sesion.citaId,
+            duracionServicio(sesion.datos.servicio)
+        )) {
             return `${elegido.nombre} ya no está libre en ese horario. Elige otro barbero.`;
         }
         sesion.datos.barbero = elegido.nombre;
@@ -1453,6 +1617,18 @@ function manejar(from, textoOriginal) {
 
     if (sesion.paso === 'confirmacion') {
         if (menusBot.esAfirmacion(t) || t === 'confirmar') {
+            if (
+                esBarberia() &&
+                !barberoDisponible(
+                    sesion.datos.fecha,
+                    sesion.datos.hora,
+                    sesion.datos.barbero,
+                    sesion.citaId,
+                    duracionServicio(sesion.datos.servicio)
+                )
+            ) {
+                return 'Ese horario se ocupó. Elige otra hora.';
+            }
             if (sesion.modo === 'reagendar') {
                 const result = db.reagendarCita(sesion.citaId, from, {
                     fecha: sesion.datos.fecha,
@@ -1640,7 +1816,7 @@ function mensajeChancePendiente(item) {
         `Cliente: *${item.nombre}*\n\n` +
         `¿Terminaste y libero el espacio?\n` +
         `Responde *SI ${item.barbero}* para liberar.\n` +
-        `Responde *NO ${item.barbero}* para ocupar otros ${CHANCE_MINUTOS} min.`
+        `Responde *NO ${item.barbero}* para ocupar otros ${item.duracionMin} min.`
     );
 }
 
@@ -1655,7 +1831,7 @@ async function notificarChancesPendientes() {
 }
 
 function pendienteChancePorTexto(texto) {
-    const barbero = barberoPorTexto(texto);
+    const barbero = barberoChancePorTexto(texto);
     if (barbero) return chancePendientes.get(chanceClave(barbero.nombre)) || null;
     if (chancePendientes.size === 1) return [...chancePendientes.values()][0];
     return null;
@@ -1670,7 +1846,7 @@ function manejarChancePendiente(texto) {
 
     const item = pendienteChancePorTexto(texto);
     if (!item) {
-        return `Hay varios chances pendientes. Responde *SI alex*, *SI juan* o *SI luis*.`;
+        return `Hay varios chances pendientes. Responde *SI alex* o *SI juan*.`;
     }
 
     if (si) {
@@ -1679,11 +1855,11 @@ function manejarChancePendiente(texto) {
         return `✅ Espacio liberado para *${item.barbero}*.`;
     }
 
-    item.hasta = Date.now() + CHANCE_MINUTOS * 60000;
+    item.hasta = Date.now() + item.duracionMin * 60000;
     item.avisoEnviado = false;
     chanceActivos.set(chanceClave(item.barbero), item);
     chancePendientes.delete(chanceClave(item.barbero));
-    return `⏱️ *${item.barbero}* sigue ocupado otros ${CHANCE_MINUTOS} min.`;
+    return `⏱️ *${item.barbero}* sigue ocupado otros ${item.duracionMin} min.`;
 }
 
 async function preguntarHorarioSabado() {
@@ -1691,24 +1867,19 @@ async function preguntarHorarioSabado() {
     barberHorario.marcarPregunta();
     esperaHorarioSabado = true;
     await notificaciones.avisar(
-        '💈 Mañana es sábado.\n\n¿La barbería abrirá a las *9* o a las *11*?\nResponde solo *9* o *11*.'
+        '💈 Mañana es sábado.\n\n¿Confirmas apertura de la barbería a las *11*?\nResponde *11* para habilitarla.'
     );
 }
 
 function manejarHorarioSabadoAdmin(texto) {
     if (!esperaHorarioSabado || !esBarberia()) return null;
     const t = normalizarTexto(texto);
-    if (t === '9' || t.includes('9 am') || t.includes('abre 9')) {
-        const r = barberHorario.fijarSabado('9');
-        esperaHorarioSabado = false;
-        return `✅ Sábado habilitado desde las *9:00*.\nFecha: ${r.saturdayDate}`;
-    }
     if (t === '11' || t.includes('11 am') || t.includes('abre 11')) {
         const r = barberHorario.fijarSabado('11');
         esperaHorarioSabado = false;
         return `✅ Sábado habilitado desde las *11:00*.\nFecha: ${r.saturdayDate}`;
     }
-    return 'Responde *9* o *11* para definir la apertura del sábado.';
+    return 'Responde *11* para habilitar el sábado de 11:00 a 18:00.';
 }
 
 function folioEnTexto(t) {
