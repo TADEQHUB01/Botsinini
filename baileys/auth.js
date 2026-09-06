@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 
-/** Auth Baileys por línea (paralelo a .wwebjs_auth/session-botN). Aún no se usa en producción. */
+/** Auth Baileys por línea (paralelo a .wwebjs_auth/session-botN). */
 const AUTH_ROOT = path.join(__dirname, '..', '.baileys_auth');
 
 function safeBotId(id) {
@@ -28,9 +28,9 @@ function sesionVinculada(clientId) {
     }
 }
 
-function borrarAuth(clientId) {
+function borrarAuth(clientId, opts = {}) {
     const id = safeBotId(clientId);
-    if (id === 'bot1') return;
+    if (id === 'bot1' && !opts.force && sesionVinculada(id)) return;
     const dir = authDir(id);
     if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
 }

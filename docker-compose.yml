@@ -2,7 +2,8 @@
 # Primera vez:
 #   npm run docker:init
 #   docker compose up -d --build
-# Logs: docker compose logs -f
+# Logs de todo: npm run docker:logs
+# Logs solo bot2: npm run docker:logs:bot2
 #
 # La sesión de Chrome en Windows a veces NO sirve dentro de Linux.
 # Si bot1 pide código otra vez, es normal: vincúlalo una vez en Docker.

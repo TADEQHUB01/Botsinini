@@ -1,18 +1,22 @@
 /**
  * Menú, respuestas y stock por línea.
- * bot1 = Ajustech | bot2 = Demo Barbería | bot3 = Demo Spa | bot4 = plantilla
+ * bot1 = Ajustech | bot2 = Barbería | bot3 = Taller Hangar66 | bot4–bot8 = plantilla (5–8 standby)
  */
 const phones = require('./phones');
-const buildAjustech = require('./menu_bot1_ajustech');
-const buildBarberia = require('./menu_bot2_barberia');
-const buildSpa = require('./menu_bot3_spa');
+const buildAjustech = require('./ajustech/menu_bot1_ajustech');
+const buildBarberia = require('./barber20/menu_bot2_barberia');
+const buildTaller = require('./hangar66/menu_bot3_Hangar66');
 const buildLinea = require('./menu_bot4_linea');
 
 const PERFIL_POR_BOT = Object.freeze({
     bot1: 'ajustech',
     bot2: 'barberia',
-    bot3: 'spa',
-    bot4: 'linea'
+    bot3: 'taller',
+    bot4: 'linea',
+    bot5: 'linea',
+    bot6: 'linea',
+    bot7: 'linea',
+    bot8: 'linea'
 });
 
 const AFIRMATIVOS = new Set([
@@ -35,11 +39,11 @@ function botId() {
     return String(process.env.WA_CLIENT_ID || 'bot1').replace(/[^\w-]/g, '') || 'bot1';
 }
 
-/** Solo bot2/bot3 (barbería/spa). bot1 Ajustech nunca entra aquí. */
+/** Línea de negocio (barbería/taller). bot1 Ajustech no entra aquí. */
 function esDemo(id = botId()) {
     if (id === 'bot1') return false;
     const p = perfilId(id);
-    return id === 'bot2' || id === 'bot3' || phones.esPerfilDemo(p);
+    return id === 'bot2' || id === 'bot3' || phones.esPerfilCliente(p);
 }
 
 function perfilId(id = botId()) {
@@ -94,8 +98,8 @@ function perfilBarberia() {
     return buildBarberia();
 }
 
-function perfilSpa() {
-    return buildSpa();
+function perfilTaller() {
+    return buildTaller();
 }
 
 function perfilLinea(id) {
@@ -105,8 +109,9 @@ function perfilLinea(id) {
 const FABRICAS = {
     ajustech: perfilAjustech,
     barberia: perfilBarberia,
-    spa: perfilSpa,
-    clinica: perfilSpa,
+    taller: perfilTaller,
+    spa: perfilTaller,
+    clinica: perfilTaller,
     linea: perfilLinea
 };
 
@@ -147,6 +152,18 @@ function esNegacion(t) {
     if (NEGATIVOS.has(s)) return true;
     const toks = s.split(' ');
     return toks.length <= 2 && NEGATIVOS.has(toks[0]);
+}
+
+function esAfirmacionPaso(t) {
+    return fraseSiNo(t) === '1' || esAfirmacion(t);
+}
+
+function esNegacionPaso(t) {
+    return fraseSiNo(t) === '2' || esNegacion(t);
+}
+
+function textoSiNo(si = 'guardar', no = 'cancelar') {
+    return `Escribe *1* / *SI* para ${si} o *2* / *NO* para ${no}.`;
 }
 
 function esOpcionMenu(t, numero) {
@@ -235,64 +252,43 @@ function esBarberia(id = botId()) {
     return perfilId(id) === 'barberia';
 }
 
+function esTaller(id = botId()) {
+    const p = perfilId(id);
+    return p === 'taller' || p === 'spa' || p === 'clinica';
+}
+
+/** Solo Ajustech (bot1) usa tickets. Barbería y el resto no. */
+function usaTickets(id = botId()) {
+    return perfilId(id) === 'ajustech';
+}
+
 function admiteReagendar(id = botId()) {
     return !esBarberia(id);
 }
 
 function quiereVerComandosBot(t) {
     const s = normalizar(t);
-    return (
+    if (
         s === 'ayuda' ||
         s === 'help' ||
         s === 'comandos bot' ||
+        s === 'comandos barberia' ||
         s === 'menu bot' ||
         s === 'menu comandos'
-    );
+    ) {
+        return true;
+    }
+    // En barbería / hangar / línea: *comandos* es la lista de ESE dueño, no la de Ajustech.
+    return s === 'comandos' && perfilId() !== 'ajustech';
 }
 
 function textoComandosBot(id = botId()) {
     const key = perfilId(id);
     if (key === 'barberia') {
-        return (
-            '📋 *Comandos barbería*\n\n' +
-            '*Cliente*\n' +
-            '• hola / menu\n' +
-            '• 1 servicios\n' +
-            '• 2 precios\n' +
-            '• 3 horario\n' +
-            '• 4 contacto\n' +
-            '• 5 agendar cita\n' +
-            '• 6 cancelar cita\n' +
-            '• mis citas\n' +
-            '• cancelar 12\n' +
-            '• salir\n\n' +
-            '*Servicios*\n' +
-            '• barbería\n' +
-            '• tintes\n' +
-            '• cortes de pelo\n\n' +
-            '*Barberos*\n' +
-            '• alex\n' +
-            '• juan\n' +
-            '• luis\n\n' +
-            'Nota: *cortes de pelo* solo lo atienden *Alex* y *Juan*.\n' +
-            'En esta línea no hay *reagendar*.\n\n' +
-            'Si ocupas ayuda interna escribe *comandos admin*.'
-        );
+        return require('./barber20/functionBarber20').comandosbarberia();
     }
-    if (key === 'spa') {
-        return (
-            '📋 *Comandos spa*\n\n' +
-            '• hola / menu\n' +
-            '• 1 manicure\n' +
-            '• 2 pedicure\n' +
-            '• 3 facial\n' +
-            '• 4 masaje\n' +
-            '• 5 agendar cita\n' +
-            '• 6 cancelar cita\n' +
-            '• 7 reagendar cita\n' +
-            '• mis citas\n' +
-            '• salir'
-        );
+    if (key === 'taller' || key === 'spa' || key === 'clinica') {
+        return require('./hangar66/functionHangar66').comandosHangar66();
     }
     return (
         '📋 *Comandos disponibles*\n\n' +
@@ -325,10 +321,14 @@ function resolverServicio(t, textoOriginal, id) {
 
 function listarPerfiles() {
     return [
-        { bot: 'bot1', perfil: 'ajustech', label: 'Principal / Ajustech', demo: false },
-        { bot: 'bot2', perfil: 'barberia', label: 'Demo Barbería', demo: true },
-        { bot: 'bot3', perfil: 'spa', label: 'Demo Spa', demo: true },
-        { bot: 'bot4', perfil: 'linea', label: 'Línea 4', demo: false }
+        { bot: 'bot1', perfil: 'ajustech', label: 'Principal / Ajustech' },
+        { bot: 'bot2', perfil: 'barberia', label: 'Barbería' },
+        { bot: 'bot3', perfil: 'taller', label: 'Hangar66' },
+        { bot: 'bot4', perfil: 'linea', label: 'Línea 4' },
+        { bot: 'bot5', perfil: 'linea', label: 'Standby 5' },
+        { bot: 'bot6', perfil: 'linea', label: 'Standby 6' },
+        { bot: 'bot7', perfil: 'linea', label: 'Standby 7' },
+        { bot: 'bot8', perfil: 'linea', label: 'Standby 8' }
     ];
 }
 
@@ -338,11 +338,17 @@ module.exports = {
     perfilId,
     esDemo,
     esBarberia,
+    esTaller,
+    esSpa: esTaller,
+    usaTickets,
     admiteReagendar,
     quiereVerComandosBot,
     textoComandosBot,
     esAfirmacion,
     esNegacion,
+    esAfirmacionPaso,
+    esNegacionPaso,
+    textoSiNo,
     menuPorProducto,
     productoPorOpcion,
     perfil,

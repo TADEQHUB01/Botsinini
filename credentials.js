@@ -15,8 +15,8 @@ const DEFAULTS = {
     adminNumber: '5652395987',
     /** Número legacy (se migra a phones[0]) */
     pairPhone: '5215652395987',
-    /** Hasta 4 líneas WhatsApp en producción */
-    maxPhones: 4,
+    /** bot1–bot4 activos/disponibles; bot5–bot8 solo standby */
+    maxPhones: 8,
     phones: [
         {
             id: 'bot1',
@@ -25,12 +25,30 @@ const DEFAULTS = {
             label: 'Principal',
             admin: true
         },
-        { id: 'bot2', pairPhone: '', enabled: false, label: 'Demo Barbería', admin: false, demo: true, perfil: 'barberia' },
-        { id: 'bot3', pairPhone: '', enabled: false, label: 'Demo Spa', admin: false, demo: true, perfil: 'spa' },
-        { id: 'bot4', pairPhone: '', enabled: false, label: 'Línea 4', admin: false, demo: false, perfil: 'linea' }
+        { id: 'bot2', pairPhone: '', enabled: false, label: 'Barbería', admin: false, ownerPhone: '3337272520', perfil: 'barberia' },
+        { id: 'bot3', pairPhone: '', enabled: false, label: 'Hangar66', admin: false, ownerPhone: '3339579703', perfil: 'taller' },
+        { id: 'bot4', pairPhone: '', enabled: false, label: 'Línea 4', admin: false, perfil: 'linea' },
+        { id: 'bot5', pairPhone: '', enabled: false, label: 'Standby 5', admin: false, perfil: 'linea', standby: true },
+        { id: 'bot6', pairPhone: '', enabled: false, label: 'Standby 6', admin: false, perfil: 'linea', standby: true },
+        { id: 'bot7', pairPhone: '', enabled: false, label: 'Standby 7', admin: false, perfil: 'linea', standby: true },
+        { id: 'bot8', pairPhone: '', enabled: false, label: 'Standby 8', admin: false, perfil: 'linea', standby: true }
     ],
     algo: 'aes-256-gcm'
 };
+
+function completarPhones(phones) {
+    const list = Array.isArray(phones) ? phones.map((p) => ({ ...p })) : [];
+    const have = new Set(list.map((p) => p.id));
+    for (const slot of DEFAULTS.phones) {
+        if (!have.has(slot.id)) list.push({ ...slot });
+    }
+    for (const p of list) {
+        if (p.id === 'bot3' || p.perfil === 'spa' || p.perfil === 'clinica') {
+            p.perfil = 'taller';
+        }
+    }
+    return list.slice(0, DEFAULTS.maxPhones);
+}
 
 function ensureDir() {
     fs.mkdirSync(path.dirname(CREDS_PATH), { recursive: true });
@@ -53,16 +71,21 @@ function load() {
         } catch {
             obj = { ...DEFAULTS };
         }
+        obj.maxPhones = DEFAULTS.maxPhones;
+        obj.phones = completarPhones(obj.phones);
         fs.writeFileSync(CREDS_PATH, encryptCredentialsObject(obj), 'utf8');
         return obj;
     }
-    return { ...DEFAULTS, ...decryptCredentialsObject(raw) };
+    const obj = { ...DEFAULTS, ...decryptCredentialsObject(raw) };
+    obj.maxPhones = DEFAULTS.maxPhones;
+    obj.phones = completarPhones(obj.phones);
+    return obj;
 }
 
 function save(partial) {
-    const actual = { ...load(), ...partial, version: 1, algo: 'aes-256-gcm', maxPhones: 4 };
+    const actual = { ...load(), ...partial, version: 1, algo: 'aes-256-gcm', maxPhones: DEFAULTS.maxPhones };
     if (Array.isArray(actual.phones)) {
-        actual.phones = actual.phones.slice(0, 4);
+        actual.phones = completarPhones(actual.phones);
         if (actual.phones[0]?.pairPhone) {
             actual.pairPhone = String(actual.phones[0].pairPhone).replace(/\D/g, '');
         }
@@ -75,6 +98,12 @@ function save(partial) {
 }
 
 const creds = load();
+{
+    const ids = new Set((creds.phones || []).map((p) => p.id));
+    if (DEFAULTS.phones.some((s) => !ids.has(s.id))) {
+        save({ phones: completarPhones(creds.phones) });
+    }
+}
 
 module.exports = {
     CREDS_PATH,

@@ -9,7 +9,7 @@ pm2-apps/
 .wwebjs_auth/
 var/*
 !var/.gitkeep
+data/logs/*.log
+data/pids/*.pid
+data/avisos_retraso.json
 Botsinibananini/
-
-cd C:\Users\htade\Desktop\Botsinibananini
-npm start

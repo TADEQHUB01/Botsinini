@@ -1,51 +1,53 @@
 /**
- * Preparación Baileys (NO activo en PM2 todavía).
- * Producción sigue en bot.js + whatsapp-web.js.
- *
- * Equivalente a:
- *   sock.ev.on('creds.update', saveCreds);
+ * Socket Baileys por línea (bot1…bot8).
+ * Producción entra por baileys/wwebAdapter.js → bot.js
  */
 const qrcode = require('qrcode-terminal');
 const pino = require('pino');
 const baileys = require('@whiskeysockets/baileys');
-const { asegurarAuthDir, safeBotId } = require('./auth');
+const { asegurarAuthDir, safeBotId, borrarAuth } = require('./auth');
 const { normalizarInbound, crearSender } = require('./bridge');
 
 const {
     default: makeWASocket,
     useMultiFileAuthState,
     DisconnectReason,
-    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     Browsers
 } = baileys;
+
+const reconnectAt = new Map();
 
 function numeroLimpio(valor) {
     return String(valor || '').replace(/\D/g, '');
 }
 
+function codigoCrudo(codigo) {
+    return String(codigo || '').replace(/[^A-Za-z0-9]/g, '');
+}
+
 function codigoBonito(codigo) {
-    return String(codigo || '')
-        .replace(/\s+/g, '')
+    return codigoCrudo(codigo)
         .replace(/(.{4})/g, '$1-')
         .replace(/-$/, '');
 }
 
 function mostrarInstruccionesPairing(codigo, numero, id) {
-    const verde = `\x1b[32m${codigoBonito(codigo)}\x1b[0m`;
-    console.log(`\n========== VINCULACIÓN BAILEYS [${id}] ==========`);
-    console.log(`Número: ${numero}`);
-    console.log(`\n🔑 CÓDIGO DE VINCULACIÓN: ${verde}\n`);
-    console.log('Instrucciones:');
-    console.log('1. Abre WhatsApp en el teléfono.');
-    console.log('2. Ve a Ajustes / Configuración > Dispositivos vinculados > Vincular dispositivo.');
-    console.log('3. Toca en "Vincular con el número de teléfono en su lugar".');
-    console.log('4. Introduce el código de 8 dígitos mostrado arriba.\n');
+    const bonito = codigoBonito(codigo);
+    const verde = `\x1b[32m\x1b[1m${bonito}\x1b[0m`;
+    console.log('\n');
+    console.log('############################################################');
+    console.log(`#  TOKEN ADMIN [${id}]  número ${numero}`);
+    console.log(`#`);
+    console.log(`#      ${verde}`);
+    console.log(`#`);
+    console.log('#  WhatsApp → Dispositivos vinculados');
+    console.log('#  → Vincular con número de teléfono');
+    console.log(`#  → escribe: ${bonito}`);
+    console.log('############################################################');
+    console.log('\n');
 }
 
-/**
- * Crea un socket Baileys por línea (bot1…bot4).
- * @param {{ id: string, pairPhone?: string, label?: string, logger?: object, preferPairing?: boolean }} opts
- */
 async function createSock(opts = {}) {
     const id = safeBotId(opts.id || process.env.WA_CLIENT_ID || 'bot1');
     const label = opts.label || process.env.WA_BOT_LABEL || id;
@@ -53,93 +55,142 @@ async function createSock(opts = {}) {
     const preferPairing =
         opts.preferPairing !== false &&
         Boolean(telefono) &&
-        process.env.BAILEYS_QR !== '1';
+        process.env.BAILEYS_QR !== '1' &&
+        process.env.WA_QR !== '1';
     const dir = asegurarAuthDir(id);
 
     const { state, saveCreds } = await useMultiFileAuthState(dir);
     let version;
     try {
-        const latest = await fetchLatestBaileysVersion();
+        const latest = await fetchLatestWaWebVersion();
         version = latest.version;
-    } catch {
+        console.log(`[baileys][${id}] WhatsApp Web ${version ? version.join('.') : 'default'}`);
+    } catch (err) {
+        console.warn(`[baileys][${id}] No se pudo leer la versión de WhatsApp Web:`, err.message);
         version = undefined;
     }
 
+    const registrado = Boolean(state.creds.registered);
     const sock = makeWASocket({
         version,
         auth: state,
         logger: opts.logger || pino({ level: 'silent' }),
-        browser: Browsers.ubuntu('Chrome'),
-        printQRInTerminal: false,
+        browser: registrado ? Browsers.macOS('Chrome') : ['Ubuntu', 'Chrome', '20.0.04'],
         syncFullHistory: false,
-        markOnlineOnConnect: false
+        markOnlineOnConnect: false,
+        qrTimeout: 600000
     });
     const sender = crearSender(sock);
 
-    // Persistencia de sesión
     sock.ev.on('creds.update', saveCreds);
 
     let pairingPedido = false;
+    let yaCerro = false;
+
+    const pedirCodigo = async () => {
+        if (!preferPairing || pairingPedido || sock.authState.creds.registered) return;
+        if (typeof sock.requestPairingCode !== 'function' || !telefono) return;
+        pairingPedido = true;
+        try {
+            console.log(`[baileys][${id}] WhatsApp listo. Pidiendo código para ${telefono} (una sola vez)...`);
+            const codigo = await sock.requestPairingCode(telefono);
+            mostrarInstruccionesPairing(codigo, telefono, id);
+            if (typeof opts.onPairingCode === 'function') {
+                await opts.onPairingCode(codigo);
+            }
+        } catch (error) {
+            console.error(
+                `[baileys][${id}] Error al solicitar el código de emparejamiento:`,
+                error.message || error
+            );
+        }
+    };
 
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
 
-        if (qr) {
-            // Preferir código de emparejamiento (como en producción wwebjs)
-            if (preferPairing && !pairingPedido && typeof sock.requestPairingCode === 'function') {
-                pairingPedido = true;
-                try {
-                    const codigo = await sock.requestPairingCode(telefono);
-                    mostrarInstruccionesPairing(codigo, telefono, id);
-                } catch (error) {
-                    console.error(
-                        `[baileys][${id}] Error al solicitar el código de emparejamiento:`,
-                        error
-                    );
-                    pairingPedido = false;
-                    console.log(`[baileys][${id}] Fallback QR (${label}):`);
-                    qrcode.generate(qr, { small: true });
-                }
-            } else if (!preferPairing) {
+        if (qr && !sock.authState.creds.registered) {
+            if (preferPairing) await pedirCodigo();
+            else {
                 console.log(`\n[baileys][${id}] QR (${label}). Escanea con WhatsApp:`);
                 qrcode.generate(qr, { small: true });
             }
-            // Si ya pedimos pairing, ignoramos QR siguientes hasta conectar
         }
 
         if (connection === 'open') {
             const me = sock.user?.id || sock.user?.lid || '?';
             console.log(`[baileys][${id}] Conectado (${label}) como ${me}`);
             console.log(`[baileys][${id}] Creds guardadas en: ${dir}`);
+            if (typeof opts.onOpen === 'function') await opts.onOpen(sock);
         }
 
         if (connection === 'close') {
             const code = lastDisconnect?.error?.output?.statusCode;
-            const reiniciar = code !== DisconnectReason.loggedOut;
+            const loggedOut = code === DisconnectReason.loggedOut;
+            const restartRequired = code === DisconnectReason.restartRequired;
+            const conflicto = code === 440;
             console.log(
                 `[baileys][${id}] Cerrado code=${code}. ${
-                    reiniciar ? 'Se puede reabrir.' : 'Logged out — borra .baileys_auth/' + id + ' y vuelve a vincular.'
+                    loggedOut
+                        ? 'Sesión inválida. Se borra y se pide código nuevo.'
+                        : restartRequired
+                          ? 'Emparejamiento aceptado. Reconectando…'
+                          : 'Reabriendo.'
                 }`
             );
-            pairingPedido = false;
+            pairingPedido = true;
+            if (yaCerro) return;
+            yaCerro = true;
+            try {
+                sock.end(undefined);
+            } catch {
+                /* ignore */
+            }
+            try {
+                sock.ws?.close();
+            } catch {
+                /* ignore */
+            }
+            if (typeof opts.onClose === 'function') await opts.onClose(update);
+            const sinVincular = !sock.authState?.creds?.registered;
+            if (!restartRequired && (loggedOut || (sinVincular && (code === 408 || code === 401 || code === 428)))) {
+                borrarAuth(id, { force: true });
+            }
+            if (opts.autoReconnect !== false) {
+                const delay = loggedOut ? 2000 : conflicto ? 8000 : 1500;
+                if (reconnectAt.has(id)) clearTimeout(reconnectAt.get(id));
+                reconnectAt.set(
+                    id,
+                    setTimeout(() => {
+                        reconnectAt.delete(id);
+                        createSock({
+                            ...opts,
+                            pairPhone: telefono,
+                            autoReconnect: true
+                        }).catch((err) => {
+                            console.error(`[baileys][${id}] Reopen falló:`, err.message);
+                        });
+                    }, delay)
+                );
+            }
         }
     });
 
-    // Stub: más adelante enrutar a la misma lógica de negocio / fambot
     sock.ev.on('messages.upsert', async ({ type, messages }) => {
         if (type !== 'notify') return;
         for (const msg of messages) {
             const inbound = normalizarInbound(id, msg);
-            if (inbound.fromMe) continue;
-            const texto = inbound.body;
-            if (!texto) continue;
+            if (!opts.includeFromMe && inbound.fromMe) continue;
+            if (!inbound.body && !inbound.fromMe) continue;
             if (typeof opts.onMessage === 'function') {
                 await opts.onMessage(inbound, { sock, send: sender, id, label });
                 continue;
             }
-            console.log(
-                `[baileys][${id}] msg ${inbound.chatId}: ${JSON.stringify(texto).slice(0, 120)}`
-            );
+            if (inbound.body) {
+                console.log(
+                    `[baileys][${id}] msg ${inbound.chatId}: ${JSON.stringify(inbound.body).slice(0, 120)}`
+                );
+            }
         }
     });
 
@@ -148,9 +199,8 @@ async function createSock(opts = {}) {
 
 module.exports = {
     createSock,
-    makeWASocket,
-    useMultiFileAuthState,
     DisconnectReason,
     numeroLimpio,
-    mostrarInstruccionesPairing
+    codigoCrudo,
+    codigoBonito
 };

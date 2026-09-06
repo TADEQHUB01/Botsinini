@@ -1,4 +1,5 @@
 const phones = require('./phones');
+const baileysAuth = require('./baileys/auth');
 
 const base = {
     script: 'bot.js',
@@ -26,17 +27,17 @@ if (!activos.length) {
 
 module.exports = {
     apps: activos.map((p) => {
-        const tieneSesion = phones.sesionExiste(p.id);
+        const tieneSesion = baileysAuth.sesionVinculada(p.id);
         return {
             ...base,
             name: `ajustech-${p.id}`,
             env: {
                 NODE_ENV: 'production',
-                WA_TRANSPORT: 'wwebjs',
+                WA_TRANSPORT: 'baileys',
                 WA_CLIENT_ID: p.id,
                 WA_PAIR_PHONE: p.pairPhone,
                 WA_BOT_LABEL: p.label,
-                WA_BOT_PERFIL: p.demo ? p.perfil || '' : '',
+                WA_BOT_PERFIL: p.perfil || phones.PERFIL_POR_BOT[p.id] || '',
                 // Solo pide código si aún no hay sesión de esa línea
                 WA_PAIRING: tieneSesion ? '0' : '1'
             }
