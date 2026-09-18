@@ -3,6 +3,7 @@ const APERTURA_MIN = 9 * 60;
 const CIERRE_MIN = 18 * 60;
 // --- Tiempo de espera (citas) ---
 const CITAS_RECORDATORIO = 10; // minutos antes de avisar
+/* ajuste temp */
 const MINUTOS_ANTICIPACION = 30; // no agendar más cerca que esto
 function partesAhora() {
     const fmt = new Intl.DateTimeFormat('en-US', {
@@ -184,8 +185,11 @@ function horasDisponibles() {
     return horas;
 }
 
-function esFechaHoraPasada(iso, hhmm) {
-    return minutosHastaCita(iso, hhmm) < MINUTOS_ANTICIPACION;
+function esFechaHoraPasada(iso, hhmm, minAnt = MINUTOS_ANTICIPACION) {
+    /* minAnt: Ajustech/barbería 30; Hangar66 pasa 60. */
+    const min = Number(minAnt);
+    const umbral = Number.isFinite(min) && min >= 0 ? min : MINUTOS_ANTICIPACION;
+    return minutosHastaCita(iso, hhmm) < umbral;
 }
 
 /** La hora de la cita ya ocurrió (para cerrar como concluida). */
@@ -218,6 +222,8 @@ module.exports = {
     estadoHorario,
     mensajeEstadoHorario,
     fechaHoyISO,
+    agregarDiasISO,
+    diaSemanaISO,
     formatearFecha,
     parsearFecha,
     parsearHora,

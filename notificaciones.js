@@ -1,6 +1,12 @@
+const fs = require('fs');
+const path = require('path');
 const { formatearFecha } = require('./indextime');
 const credentials = require('./credentials');
 const phones = require('./phones');
+const menusBot = require('./menus_bot');
+
+const AVISOS_RETRASO_PATH = path.join(__dirname, 'data', 'avisos_retraso.json');
+const DELAY_ASESOR_MS = 30 * 60 * 1000;
 
 const NUMERO_ADMIN = credentials.adminNumber();
 
@@ -20,13 +26,12 @@ function numerosAdminConfigurados() {
     const set = new Set();
     const principal = diezDigitos(NUMERO_ADMIN);
     if (principal) set.add(principal);
-    for (const p of phones.listPhones()) {
-        if (p.admin && p.pairPhone) set.add(diezDigitos(p.pairPhone));
-        // la línea misma también cuenta como admin operativo si está marcada admin
-        if (p.admin && p.pairPhone) {
-            set.add(digitos(p.pairPhone));
-        }
-    }
+    // Solo el dueño de ESTA línea (owner/alta o el número vinculado). No mezclar otros bots.
+    const cur = phones.currentFromEnv();
+    const owner = diezDigitos(cur.ownerPhone || process.env.WA_BOT_OWNER || '');
+    const pair = diezDigitos(cur.pairPhone || '');
+    if (owner) set.add(owner);
+    if (pair) set.add(pair);
     return set;
 }
 
@@ -57,6 +62,23 @@ function esAdminPrincipal(from) {
     return Boolean(diez && diez === diezDigitos(NUMERO_ADMIN));
 }
 
+/** Admin operativo de ESTA línea (dueño del alta), no Ajustech global. */
+function esAdminLinea(from) {
+    return esAdmin(from) || phones.esDuenioLineaActual(from);
+}
+
+function esEstilistaBarbero(from) {
+    const diez = diezDigitos(from);
+    if (diez.length !== 10) return false;
+    try {
+        return require('./db')
+            .listarBarberos()
+            .some((b) => diezDigitos(b.telefono) === diez);
+    } catch {
+        return false;
+    }
+}
+
 function destino() {
     return destinoAdmin || chatAdmin();
 }
@@ -73,22 +95,25 @@ function candidatosNumero(numero) {
 async function iniciar({ enviar, client }) {
     enviarFn = enviar;
 
-    for (const p of phones.listPhones()) {
-        if (p.admin && p.pairPhone) {
-            registrarIdAdmin(p.pairPhone);
-            registrarIdAdmin(`521${diezDigitos(p.pairPhone)}@c.us`);
-            registrarIdAdmin(`52${diezDigitos(p.pairPhone)}@c.us`);
-        }
-    }
+    const cur = phones.currentFromEnv();
+    const owner = phones.diezDuenioLinea(cur);
+    registrarIdAdmin(cur.ownerPhone);
+    registrarIdAdmin(cur.pairPhone);
+    registrarIdAdmin(process.env.WA_BOT_OWNER);
+    for (const jid of phones.jidsDuenioLinea()) registrarIdAdmin(jid);
 
     const propio = client.info?.wid?._serialized;
     const propioUser = client.info?.wid?.user || '';
-    if (propio && esAdmin(propioUser)) {
+
+    // bot1 = Ajustech. Otras líneas avisan al dueño de ESA línea, no al admin de Ajustech.
+    const numeroDestino = cur.id === 'bot1' ? NUMERO_ADMIN : owner || NUMERO_ADMIN;
+
+    if (cur.id === 'bot1' && propio && esAdminPrincipal(propioUser)) {
         destinoAdmin = propio;
     }
 
     if (!destinoAdmin && typeof client.getNumberId === 'function') {
-        for (const n of candidatosNumero(NUMERO_ADMIN)) {
+        for (const n of candidatosNumero(numeroDestino)) {
             try {
                 const wid = await client.getNumberId(n);
                 if (wid?._serialized) {
@@ -102,36 +127,157 @@ async function iniciar({ enviar, client }) {
     }
 
     if (!destinoAdmin) {
-        destinoAdmin = chatAdmin();
+        destinoAdmin =
+            cur.id === 'bot1' ? chatAdmin() : `521${diezDigitos(numeroDestino)}@c.us`;
     }
 
     registrarIdAdmin(destinoAdmin);
     registrarIdAdmin(propio);
     registrarIdAdmin(propioUser);
+    registrarIdAdmin(client.info?.wid?.lid);
     registrarIdAdmin(chatAdmin());
     registrarIdAdmin(`52${diezDigitos(NUMERO_ADMIN)}@c.us`);
 
-    console.log('Notificaciones al admin:', destinoAdmin, '| chatAdmin:', chatAdmin());
+    reanudarAvisosRetrasados();
+
     console.log(
-        'Admins configurados:',
+        `Dueño de ${cur.id}: ${owner || '—'} | notificaciones: ${destinoAdmin} | Ajustech: ${chatAdmin()}`
+    );
+    console.log(
+        'Admins de esta línea:',
         [...numerosAdminConfigurados()].join(', ')
     );
 }
 
-async function avisar(texto) {
-    if (!enviarFn || !texto) return false;
-    const dest = destinoAdmin || chatAdmin();
+function jidDeTelefono(numero) {
+    const diez = diezDigitos(numero);
+    if (diez.length !== 10) return '';
+    return `521${diez}@c.us`;
+}
+
+function telefonoBarbero(nombre) {
+    if (!nombre) return '';
+    try {
+        const row = require('./db').horarioBarbero(nombre);
+        return row?.telefono || '';
+    } catch {
+        return '';
+    }
+}
+
+function destinosAvisoCita(cita) {
+    const dests = [];
+    const seen = new Set();
+    const add = (id) => {
+        const s = String(id || '').trim();
+        if (!s || seen.has(s)) return;
+        seen.add(s);
+        dests.push(s);
+    };
+    if (menusBot.esBarberia()) {
+        const diezAjustech = diezDigitos(NUMERO_ADMIN);
+        const addTel = (numero) => {
+            const jid = jidDeTelefono(numero);
+            if (!jid) return;
+            if (diezDigitos(jid) === diezAjustech) return;
+            add(jid);
+        };
+        addTel(telefonoBarbero(cita?.barbero));
+        return dests;
+    }
+    add(destino());
+    add(jidDeTelefono(telefonoBarbero(cita?.barbero)));
+    return dests;
+}
+
+async function avisarA(dest, texto) {
+    if (!enviarFn || !dest || !texto) return false;
     try {
         const ok = await enviarFn(dest, texto, { forzar: true });
-        if (ok) console.log('Notificación enviada al admin:', dest);
+        if (ok) console.log('Notificación enviada:', dest);
         return ok;
     } catch (err) {
-        console.error('No se pudo notificar al admin:', err.message);
+        console.error('No se pudo notificar:', dest, err.message);
         return false;
     }
 }
 
+async function avisar(texto) {
+    return avisarA(destinoAdmin || chatAdmin(), texto);
+}
+
+async function avisarStaffCita(cita, texto) {
+    let ok = false;
+    for (const dest of destinosAvisoCita(cita)) {
+        if (await avisarA(dest, texto)) ok = true;
+    }
+    return ok;
+}
+
+function leerAvisosRetraso() {
+    try {
+        const raw = fs.readFileSync(AVISOS_RETRASO_PATH, 'utf8');
+        const arr = JSON.parse(raw);
+        return Array.isArray(arr) ? arr : [];
+    } catch {
+        return [];
+    }
+}
+
+function guardarAvisosRetraso(lista) {
+    try {
+        fs.mkdirSync(path.dirname(AVISOS_RETRASO_PATH), { recursive: true });
+        fs.writeFileSync(AVISOS_RETRASO_PATH, JSON.stringify(lista, null, 2));
+    } catch (err) {
+        console.error('No se pudieron guardar avisos retrasados:', err.message);
+    }
+}
+
+function programarAvisoAsesor(texto) {
+    if (!texto) return;
+    const item = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        texto,
+        at: Date.now() + DELAY_ASESOR_MS
+    };
+    const lista = leerAvisosRetraso();
+    lista.push(item);
+    guardarAvisosRetraso(lista);
+    console.log('[hangar66] aviso asesor en 30 min');
+    setTimeout(() => dispararAvisoRetrasado(item.id), DELAY_ASESOR_MS);
+}
+
+function dispararAvisoRetrasado(id) {
+    const lista = leerAvisosRetraso();
+    const item = lista.find((x) => x.id === id);
+    if (!item) return;
+    guardarAvisosRetraso(lista.filter((x) => x.id !== id));
+    avisar(item.texto).catch(() => {});
+}
+
+function reanudarAvisosRetrasados() {
+    const ahora = Date.now();
+    for (const item of leerAvisosRetraso()) {
+        const wait = Math.max(0, item.at - ahora);
+        setTimeout(() => dispararAvisoRetrasado(item.id), wait);
+    }
+}
+
+function retrasarAvisoAsesor() {
+    return menusBot.esTaller();
+}
+
 function resumenCita(cita) {
+    if (menusBot.esTaller()) {
+        return (
+            `Folio: ${cita.id}\n` +
+            `Nombre: ${cita.nombre}\n` +
+            `Servicio: ${cita.servicio || '—'}\n` +
+            `Fecha: ${formatearFecha(cita.fecha)}\n` +
+            `Hora: ${cita.hora}\n` +
+            `WhatsApp: ${cita.telefono}`
+        );
+    }
     return (
         `Folio: ${cita.id}\n` +
         `Nombre: ${cita.nombre}\n` +
@@ -152,7 +298,11 @@ function mensajeCancelacionCliente(cita) {
         `Hora: ${cita.hora}\n` +
         `Servicio: ${cita.servicio || '—'}\n` +
         (cita.barbero ? `Barbero: ${cita.barbero}\n\n` : '\n') +
-        'Si deseas agendar de nuevo, escribe *agendar* o *5*.'
+        (menusBot.esBarberia()
+            ? 'Si deseas agendar de nuevo, entra a *barbería* y elige un servicio.'
+            : menusBot.esTaller()
+              ? 'Si deseas agendar de nuevo, escribe *agendar* o *3*.'
+              : 'Si deseas agendar de nuevo, escribe *agendar* o *5*.')
     );
 }
 
@@ -166,6 +316,29 @@ function mensajeNuevaCitaCliente(cita) {
         `Servicio: ${cita.servicio || '—'}\n` +
         (cita.barbero ? `Barbero: ${cita.barbero}\n\n` : '\n') +
         'Si necesitas verla después, escribe *mis citas*.'
+    );
+}
+
+function mensajeCitaConfirmadaCliente(cita) {
+    return (
+        `✅ Tu cita fue *confirmada*.\n\n` +
+        `Folio: ${cita.id}\n` +
+        `Nombre: ${cita.nombre}\n` +
+        `Fecha: ${formatearFecha(cita.fecha)}\n` +
+        `Hora: ${cita.hora}\n` +
+        `Servicio: ${cita.servicio || '—'}\n` +
+        (cita.barbero ? `Estilista: ${cita.barbero}\n\n` : '\n') +
+        'Te avisaremos antes de tu hora. Escribe *mis citas* para verla.'
+    );
+}
+
+function mensajeCitaRechazadaCliente(cita) {
+    return (
+        `❌ No se pudo confirmar tu cita.\n\n` +
+        `Folio: ${cita.id}\n` +
+        `Fecha: ${formatearFecha(cita.fecha)} ${cita.hora}\n` +
+        `Servicio: ${cita.servicio || '—'}\n\n` +
+        'El estilista no la aceptó. Entra a *barbería* y elige un servicio para pedir otro horario.'
     );
 }
 
@@ -191,6 +364,10 @@ async function avisarClienteCita(tipo, cita) {
         texto = mensajeCancelacionCliente(cita);
     } else if (tipo === 'nueva') {
         texto = mensajeNuevaCitaCliente(cita);
+    } else if (tipo === 'confirmada') {
+        texto = mensajeCitaConfirmadaCliente(cita);
+    } else if (tipo === 'rechazada') {
+        texto = mensajeCitaRechazadaCliente(cita);
     } else {
         return false;
     }
@@ -213,13 +390,31 @@ async function avisarCita(tipo, cita, opts = {}) {
     if (!cita) return false;
     const titulos = {
         nueva: '🔔 Nueva cita agendada',
+        pendiente: '📩 Nueva solicitud de cita (pendiente)',
+        confirmada: '✅ Cita confirmada',
+        rechazada: '❌ Solicitud rechazada',
         reagendada: '🔔 Cita reagendada',
         cancelada: '🔔 Cita cancelada'
     };
     const titulo = titulos[tipo] || '🔔 Actualización de cita';
-    const okAdmin = await avisar(`${titulo}\n\n${resumenCita(cita)}`);
-    // Si el cliente acaba de cancelar en el chat, ya recibió la respuesta del ciclo.
-    if ((tipo === 'cancelada' || tipo === 'nueva') && opts.cliente !== false) {
+    const extra =
+        tipo === 'pendiente'
+            ? `\n\nRevisa: *10* o *pendientes*\nConfirmar: *2 ${cita.id}* o *confirmar ${cita.id}*\nRechazar: *3 ${cita.id}*`
+            : '';
+    const textoAdmin = `${titulo}\n\n${resumenCita(cita)}${extra}`;
+    const esAlta = tipo === 'nueva' || tipo === 'pendiente' || tipo === 'agendada';
+    let okAdmin = true;
+    if (retrasarAvisoAsesor() && esAlta && !opts.inmediato) {
+        programarAvisoAsesor(textoAdmin);
+    } else {
+        okAdmin = await avisarStaffCita(cita, textoAdmin);
+    }
+    const avisarCliente =
+        tipo === 'cancelada' ||
+        tipo === 'nueva' ||
+        tipo === 'confirmada' ||
+        tipo === 'rechazada';
+    if (avisarCliente && opts.cliente !== false) {
         await avisarClienteCita(tipo, cita);
     }
     return okAdmin;
@@ -228,20 +423,26 @@ async function avisarCita(tipo, cita, opts = {}) {
 function avisarAsesor({ from, telefono, nombre, descripcion, body, id, barberoSolicitado }) {
     const chat = telefono || from;
     if (esAdmin(chat)) return Promise.resolve(false);
-    return avisar(
+    const texto =
         '🔔 Solicitud de asesor\n\n' +
-            (id ? `Folio: ${id}\n` : '') +
-            `Nombre: ${nombre || '—'}\n` +
-            `WhatsApp: ${chat}\n` +
-            (barberoSolicitado && barberoSolicitado !== 'Un asesor'
-                ? `Barbero solicitado: ${barberoSolicitado}\n`
-                : '') +
-            `Qué necesita: ${descripcion || body || '—'}\n\n` +
-            'Si quieres atender tú, escribe *hola que tal* en ESE chat (o escribe cualquier cosa).\n' +
-            'Eso apaga el bot SOLO ahí. Los demás chats siguen.\n' +
-            'Al terminar: *quedo pendiente de mi parte es todo*\n' +
-            'y confirma *SI cierro* (te pregunta número + folio) o *NO solo reactivar*.'
-    );
+        (id ? `Folio: ${id}\n` : '') +
+        `Nombre: ${nombre || '—'}\n` +
+        `WhatsApp: ${chat}\n` +
+        (barberoSolicitado && barberoSolicitado !== 'Un asesor'
+            ? `Barbero solicitado: ${barberoSolicitado}\n`
+            : '') +
+        `Qué necesita: ${descripcion || body || '—'}\n\n` +
+        'Si quieres atender tú, escribe *hola que tal* en ESE chat (o escribe cualquier cosa).\n' +
+        'Eso apaga el bot SOLO ahí. Los demás chats siguen.\n' +
+        (menusBot.usaTickets()
+            ? 'Al terminar: *quedo pendiente de mi parte es todo*\n' +
+              'y confirma *SI cierro* (te pregunta número + folio) o *NO solo reactivar*.'
+            : 'Al terminar: *NO solo reactivar* para encender el bot otra vez, o *seguir* si sigues en el chat.');
+    if (retrasarAvisoAsesor()) {
+        programarAvisoAsesor(texto);
+        return Promise.resolve(true);
+    }
+    return avisar(texto);
 }
 
 function notificarPagoAdmin(pago) {
@@ -261,7 +462,9 @@ module.exports = {
     NUMERO_ADMIN,
     iniciar,
     esAdmin,
+    esAdminLinea,
     esAdminPrincipal,
+    esEstilistaBarbero,
     registrarIdAdmin,
     destino,
     chatAdmin,
@@ -269,5 +472,7 @@ module.exports = {
     avisarClienteCita,
     avisarAsesor,
     notificarPagoAdmin,
-    avisar
+    avisar,
+    avisarStaffCita,
+    destinosAvisoCita
 };

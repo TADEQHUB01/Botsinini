@@ -1,23 +1,13 @@
 function transportActual() {
-    const valor = String(process.env.WA_TRANSPORT || 'wwebjs').trim().toLowerCase();
-    return valor === 'baileys' ? 'baileys' : 'wwebjs';
+    const valor = String(process.env.WA_TRANSPORT || 'baileys').trim().toLowerCase();
+    return valor === 'wwebjs' ? 'wwebjs' : 'baileys';
 }
 
 function usaBaileys() {
     return transportActual() === 'baileys';
 }
 
-function usaWhatsappWeb() {
-    return transportActual() === 'wwebjs';
-}
-
-function modoStandby() {
-    return !usaBaileys();
-}
-
 module.exports = {
     transportActual,
-    usaBaileys,
-    usaWhatsappWeb,
-    modoStandby
+    usaBaileys
 };

@@ -1,6 +1,6 @@
-2026/09/05-18:25:26.519 5044 Reusing MANIFEST C:\Users\htade\Desktop\Botsinibananini\.wwebjs_auth\session-bot1\Default\Local Storage\leveldb/MANIFEST-000001
-2026/09/05-18:25:26.523 5044 Recovering log #4
-2026/09/05-18:25:26.524 5044 Reusing old log C:\Users\htade\Desktop\Botsinibananini\.wwebjs_auth\session-bot1\Default\Local Storage\leveldb/000004.log 
-2026/09/05-18:25:39.381 2ec8 Level-0 table #6: started
-2026/09/05-18:25:39.384 2ec8 Level-0 table #6: 20949 bytes OK
-2026/09/05-18:25:39.386 2ec8 Delete type=0 #4
+2026/09/10-23:33:49.501 79 Reusing MANIFEST /app/.wwebjs_auth/session-bot1/Default/Local Storage/leveldb/MANIFEST-000001
+2026/09/10-23:33:49.530 79 Recovering log #6
+2026/09/10-23:33:49.537 79 Reusing old log /app/.wwebjs_auth/session-bot1/Default/Local Storage/leveldb/000006.log 
+2026/09/10-23:34:49.569 7e Level-0 table #10: started
+2026/09/10-23:34:49.591 7e Level-0 table #10: 15996 bytes OK
+2026/09/10-23:34:49.606 7e Delete type=0 #6

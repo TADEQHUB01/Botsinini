@@ -1,7 +1,4 @@
-/**
- * Sesiones Baileys en memoria + código de emparejamiento.
- * bot1 (Ajustech) sigue en whatsapp-web.js / PM2.
- */
+/** Sesiones Baileys en memoria + código de emparejamiento para *dar altas*. */
 const pino = require('pino');
 const baileys = require('@whiskeysockets/baileys');
 const {
@@ -41,8 +38,8 @@ function mostrarInstruccionesPairing(codigo, numero, id) {
 
 async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
     const id = safeBotId(clienteId);
-    if (id === 'bot1' && opts.allowBot1 !== true) {
-        throw new Error('bot1 es Ajustech (whatsapp-web.js). No se abre Baileys ahí.');
+    if (id === 'bot1' && opts.allowBot1 === false) {
+        throw new Error('bot1 bloqueado para esta operación.');
     }
 
     if (activeSessions.has(id) && !opts.force) {
@@ -76,7 +73,7 @@ async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
         auth: state,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
-        browser: Browsers.ubuntu('Chrome'),
+        browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect: false,
         syncFullHistory: false
     });
@@ -105,7 +102,7 @@ async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
             if (pairingPedido || !telefono || sock.authState.creds.registered) return;
             pairingPedido = true;
             try {
-                await new Promise((r) => setTimeout(r, 3000));
+                await new Promise((r) => setTimeout(r, 500));
                 const codigo = await sock.requestPairingCode(telefono);
                 entry.codigo = codigo;
                 mostrarInstruccionesPairing(codigo, telefono, id);
@@ -123,8 +120,8 @@ async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
         };
 
         sock.ev.on('connection.update', async (update) => {
-            const { connection, lastDisconnect } = update;
-            if (!sock.authState.creds.registered && telefono) {
+            const { connection, lastDisconnect, qr } = update;
+            if (qr && !sock.authState.creds.registered && telefono) {
                 await solicitarCodigo();
             }
             if (connection === 'open') {
@@ -140,8 +137,6 @@ async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
                 if (loggedOut) activeSessions.delete(id);
             }
         });
-
-        void solicitarCodigo();
     });
 
     sock.ev.on('messages.upsert', async ({ type, messages }) => {
@@ -158,9 +153,6 @@ async function iniciarBotCliente(clienteId, phoneNumber = null, opts = {}) {
 
 async function pedirCodigoAlta(clienteId, phoneNumber, onCodigo) {
     const id = safeBotId(clienteId);
-    if (id === 'bot1') {
-        throw new Error('bot1 es Ajustech (whatsapp-web.js). No se abre Baileys ahí.');
-    }
     const prev = activeSessions.get(id);
     if (prev) {
         try {

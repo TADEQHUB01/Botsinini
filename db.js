@@ -3,14 +3,22 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const credentials = require('./credentials');
 const { encrypt, decrypt, encryptDeterministic, isEncrypted } = require('./crypto_aes');
-const { esFechaHoraPasada, citaYaPaso, minutosHastaCita } = require('./indextime');
+const { esFechaHoraPasada, citaYaPaso, minutosHastaCita, fechaHoyISO } = require('./indextime');
 
 /** Estados posibles de una cita */
 const ESTADO_CITAS = Object.freeze({
+    PENDIENTE: 'pendiente',
     AGENDADA: 'agendada',
+    CHANCE: 'chance',
+    RECHAZADA: 'rechazada',
     CANCELADA: 'cancelada',
     CONCLUIDA: 'concluida'
 });
+const ESTADOS_OCUPAN_SLOT = Object.freeze([
+    ESTADO_CITAS.PENDIENTE,
+    ESTADO_CITAS.AGENDADA,
+    ESTADO_CITAS.CHANCE
+]);
 
 /** Estados de tickets / solicitudes de asesor */
 const ESTADO_TICKETS = Object.freeze({
@@ -19,7 +27,16 @@ const ESTADO_TICKETS = Object.freeze({
 });
 
 /** Una tabla de citas y una de tickets por cada bot (sin mezclar líneas). */
-const BOT_IDS = Object.freeze(['bot1', 'bot2', 'bot3', 'bot4']);
+const BOT_IDS = Object.freeze([
+    'bot1',
+    'bot2',
+    'bot3',
+    'bot4',
+    'bot5',
+    'bot6',
+    'bot7',
+    'bot8'
+]);
 const LLEGADA_TIMEOUT_MIN = 15;
 
 const DB_PATH = credentials.dbPath();
@@ -72,12 +89,17 @@ function tablaTickets(botId = botIdActual()) {
     return `tickets_${safeBotId(botId)}`;
 }
 
+function tablaDisponibilidad(botId = botIdActual()) {
+    return `disponibilidad_${safeBotId(botId)}`;
+}
+
 function sqlCrearCitas(nombre) {
     return `
     CREATE TABLE IF NOT EXISTS ${nombre} (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         hora TEXT NOT NULL,
+        horaFin TEXT NOT NULL DEFAULT '',
         dia TEXT NOT NULL,
         telefono TEXT NOT NULL DEFAULT '',
         servicio TEXT NOT NULL DEFAULT '',
@@ -88,7 +110,93 @@ function sqlCrearCitas(nombre) {
         recordatorioEnviado INTEGER NOT NULL DEFAULT 0,
         recordatorioEn TEXT,
         llegadaPreguntada INTEGER NOT NULL DEFAULT 0,
-        llegadaEstado TEXT NOT NULL DEFAULT ''
+        llegadaEstado TEXT NOT NULL DEFAULT '',
+        folio INTEGER
+    )`;
+}
+
+function sqlCrearBarberos() {
+    return `
+    CREATE TABLE IF NOT EXISTS barberos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre TEXT NOT NULL UNIQUE,
+        dias TEXT NOT NULL,
+        horaInicio TEXT NOT NULL,
+        horaFin TEXT NOT NULL,
+        telefono TEXT NOT NULL DEFAULT ''
+    )`;
+}
+
+const HORARIOS_BARBEROS_SEED = Object.freeze([
+    {
+        id: 1,
+        nombre: 'Hugo',
+        dias: 'Lunes,Martes,Miércoles,Jueves,Viernes,Sábado,Domingo',
+        horaInicio: '11:00',
+        horaFin: '20:00',
+        telefono: '3223487678'
+    },
+    {
+        id: 2,
+        nombre: 'Ricardo',
+        dias: 'Lunes,Martes,Jueves,Viernes,Sábado,Domingo',
+        horaInicio: '11:00',
+        horaFin: '20:00',
+        telefono: '6442367197'
+    },
+    {
+        id: 3,
+        nombre: 'Alex',
+        dias: 'Lunes,Miércoles,Jueves,Viernes,Sábado,Domingo',
+        horaInicio: '11:00',
+        horaFin: '20:00',
+        telefono: '3337272520'
+    }
+]);
+
+function asegurarBarberos() {
+    sqlite.exec(sqlCrearBarberos());
+    const cols = sqlite.prepare(`PRAGMA table_info(barberos)`).all().map((c) => c.name);
+    if (!cols.includes('telefono')) {
+        sqlite.exec(`ALTER TABLE barberos ADD COLUMN telefono TEXT NOT NULL DEFAULT ''`);
+    }
+    sqlite.exec('BEGIN');
+    sqlite.exec('DELETE FROM barberos');
+    sqlite.exec(`DELETE FROM sqlite_sequence WHERE name = 'barberos'`);
+    const ins = sqlite.prepare(
+        `INSERT INTO barberos (id, nombre, dias, horaInicio, horaFin, telefono)
+         VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    for (const b of HORARIOS_BARBEROS_SEED) {
+        ins.run(b.id, b.nombre, b.dias, b.horaInicio, b.horaFin, b.telefono || '');
+    }
+    sqlite.exec(`INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('barberos', 3)`);
+    sqlite.exec('COMMIT');
+}
+
+function horarioBarbero(nombre) {
+    const row = sqlite
+        .prepare(`SELECT nombre, dias, horaInicio, horaFin, telefono FROM barberos WHERE lower(nombre) = lower(?)`)
+        .get(String(nombre || '').trim());
+    return row || null;
+}
+
+function listarBarberos() {
+    return sqlite
+        .prepare(`SELECT nombre, dias, horaInicio, horaFin, telefono FROM barberos ORDER BY nombre`)
+        .all();
+}
+
+function sqlCrearDisponibilidad(nombre) {
+    return `
+    CREATE TABLE IF NOT EXISTS ${nombre} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        barbero TEXT NOT NULL,
+        dia TEXT NOT NULL,
+        hora TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'libre',
+        folio INTEGER,
+        UNIQUE(barbero, dia, hora)
     )`;
 }
 
@@ -342,10 +450,20 @@ function copiarTablaTickets(origen, destino) {
     return nOrig;
 }
 
+function sqlIndicesCitas(nombre) {
+    return `
+    CREATE INDEX IF NOT EXISTS idx_${nombre}_dia_hora ON ${nombre} (dia, hora);
+    CREATE INDEX IF NOT EXISTS idx_${nombre}_telefono ON ${nombre} (telefono);
+    CREATE INDEX IF NOT EXISTS idx_${nombre}_estado ON ${nombre} (estado);
+    CREATE INDEX IF NOT EXISTS idx_${nombre}_dia_estado ON ${nombre} (dia, estado);
+    `;
+}
+
 function asegurarTablasPorBot() {
     for (const id of BOT_IDS) {
         sqlite.exec(sqlCrearCitas(tablaCitas(id)));
         sqlite.exec(sqlCrearTickets(tablaTickets(id)));
+        sqlite.exec(sqlCrearDisponibilidad(tablaDisponibilidad(id)));
         const t = tablaCitas(id);
         const cols = columnasDe(t);
         if (!cols.includes('barbero')) {
@@ -358,6 +476,19 @@ function asegurarTablasPorBot() {
         }
         if (!cols.includes('llegadaEstado')) {
             sqlite.exec(`ALTER TABLE ${t} ADD COLUMN llegadaEstado TEXT NOT NULL DEFAULT ''`);
+        }
+        if (!cols.includes('horaFin')) {
+            sqlite.exec(`ALTER TABLE ${t} ADD COLUMN horaFin TEXT NOT NULL DEFAULT ''`);
+        }
+        if (!cols.includes('folio')) {
+            sqlite.exec(`ALTER TABLE ${t} ADD COLUMN folio INTEGER`);
+            sqlite.exec(`UPDATE ${t} SET folio = id WHERE folio IS NULL`);
+        }
+        sqlite.exec(sqlIndicesCitas(t));
+        try {
+            require('./baileys/auth').asegurarAuthDir(id);
+        } catch {
+            /* auth dir es opcional si el módulo no está */
         }
     }
 }
@@ -634,6 +765,7 @@ function importarJsonFaltantes() {
 
 function iniciarBase() {
     asegurarTablasPorBot();
+    asegurarBarberos();
     migrarPrivadoADbPagos();
     asegurarClientesBots();
     asegurarPagos();
@@ -673,6 +805,11 @@ function K() {
     return tablaTickets();
 }
 
+/** Solo Ajustech (bot1) escribe tickets. Los demás bots no abren ni cierran. */
+function ticketsHabilitados(botId = botIdActual()) {
+    return safeBotId(botId) === 'bot1';
+}
+
 function filaACita(row) {
     if (!row) return null;
     return {
@@ -690,8 +827,34 @@ function filaACita(row) {
         recordatorioEnviado: Boolean(row.recordatorioEnviado),
         recordatorioEn: row.recordatorioEn || undefined,
         llegadaPreguntada: Boolean(row.llegadaPreguntada),
-        llegadaEstado: row.llegadaEstado || ''
+        llegadaEstado: row.llegadaEstado || '',
+        horaFin: row.horaFin || '',
+        folio: row.folio != null && row.folio !== '' ? Number(row.folio) : row.id
     };
+}
+
+function folioDe(c) {
+    if (!c) return '—';
+    if (c.folio != null && c.folio !== '') return Number(c.folio);
+    return c.id;
+}
+
+function siguienteFolio(dia) {
+    if (botIdActual() === 'bot2') {
+        const row = sqlite.prepare(`SELECT MAX(COALESCE(folio, id)) AS n FROM ${C()}`).get();
+        const n = Number(row && row.n);
+        return Number.isFinite(n) && n > 0 ? n + 1 : 1;
+    }
+    const day = String(dia || fechaHoyISO());
+    const ocupan = estadosOcupanSql();
+    const row = sqlite
+        .prepare(
+            `SELECT MAX(folio) AS n FROM ${C()}
+             WHERE dia = ? AND estado IN (${ocupan}) AND folio IS NOT NULL`
+        )
+        .get(day);
+    const n = Number(row && row.n);
+    return Number.isFinite(n) && n > 0 ? n + 1 : 1;
 }
 
 function mapSolicitud(row) {
@@ -756,6 +919,21 @@ function listarTicketsFilas(botId = botIdActual()) {
 }
 
 function crearSolicitudAsesor({ telefono, nombre, descripcion }) {
+    if (!ticketsHabilitados()) {
+        console.log('Ticket omitido: solo Ajustech usa tickets');
+        return {
+            id: null,
+            folio: '—',
+            botId: botIdActual(),
+            name: String(nombre || 'Cliente').trim() || 'Cliente',
+            nombre: String(nombre || 'Cliente').trim() || 'Cliente',
+            descripcion: String(descripcion || '').trim(),
+            telefono: String(telefono || '').trim(),
+            creadaEn: new Date().toISOString(),
+            estado: '',
+            sinTicket: true
+        };
+    }
     asegurarSchemaTickets();
     const info = sqlite
         .prepare(
@@ -820,6 +998,9 @@ function ticketPorId(id) {
  * Garantiza folio (id), name y estado=abierto en tickets_{bot}.
  */
 function asegurarTicketAbierto({ telefono, nombre, descripcion }) {
+    if (!ticketsHabilitados()) {
+        return { ok: false, error: 'tickets_solo_ajustech' };
+    }
     const tel = String(telefono || '').trim();
     if (!tel) return { ok: false, error: 'telefono' };
     const abierta = ultimaSolicitudPorTelefono(tel);
@@ -837,6 +1018,7 @@ function asegurarTicketAbierto({ telefono, nombre, descripcion }) {
 }
 
 function cerrarTicket(id) {
+    if (!ticketsHabilitados()) return { ok: false, error: 'tickets_solo_ajustech' };
     const n = Number(id);
     if (!Number.isFinite(n) || n < 1) return { ok: false, error: 'folio' };
     const actual = ticketPorId(n);
@@ -855,6 +1037,7 @@ function cerrarTicket(id) {
 }
 
 function cerrarTicketsAbiertosPorTelefono(telefono) {
+    if (!ticketsHabilitados()) return { ok: false, error: 'tickets_solo_ajustech', cerrados: [] };
     if (!telefono) return { ok: false, error: 'telefono', cerrados: [] };
     const abiertas = sqlite
         .prepare(`SELECT id FROM ${K()} WHERE telefono = ? AND estado = ?`)
@@ -912,15 +1095,113 @@ function resumenTickets() {
     return out;
 }
 
-function crearCita({ telefono, nombre, fecha, hora, servicio, barbero }) {
-    if (slotOcupado(fecha, hora, undefined, barbero)) {
-        return { ok: false, error: 'ocupado' };
-    }
+function estadosOcupanSql() {
+    return ESTADOS_OCUPAN_SLOT.map((e) => `'${e}'`).join(', ');
+}
 
+function hhmmAMinutos(hhmm) {
+    const [hh, mm] = String(hhmm || '00:00').split(':').map(Number);
+    return (hh || 0) * 60 + (mm || 0);
+}
+
+function minutosServicioCita(servicio) {
+    const t = String(servicio || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    if (t.includes('premium')) return 80;
+    if (t.includes('tinte')) return 40;
+    if (t.includes('barba') && t.includes('corte')) return 40;
+    return 20;
+}
+
+function finMinutosCita(c) {
+    if (c.horaFin && /^\d{1,2}:\d{2}$/.test(c.horaFin)) return hhmmAMinutos(c.horaFin);
+    return hhmmAMinutos(c.hora) + minutosServicioCita(c.servicio);
+}
+
+/** true si [a0,a1) se cruza con [b0,b1) */
+function rangosCruzan(a0, a1, b0, b1) {
+    return a0 < b1 && b0 < a1;
+}
+
+function cruceHorarioBarbero({ barbero, fecha, inicioMin, finMin, exceptId }) {
+    const barber = String(barbero || '').trim();
+    if (!barber || !fecha) return null;
+    const rows = sqlite
+        .prepare(
+            `SELECT * FROM ${C()}
+             WHERE dia = ? AND barbero = ? AND estado IN (${estadosOcupanSql()})`
+        )
+        .all(fecha, barber)
+        .map(filaACita);
+    for (const c of rows) {
+        if (exceptId && Number(c.id) === Number(exceptId)) continue;
+        if (rangosCruzan(inicioMin, finMin, hhmmAMinutos(c.hora), finMinutosCita(c))) {
+            return c;
+        }
+    }
+    return null;
+}
+
+function crearChance({ telefono, nombre, fecha, hora, horaFin, servicio, barbero }) {
+    const cruce = cruceHorarioBarbero({
+        barbero,
+        fecha,
+        inicioMin: hhmmAMinutos(hora),
+        finMin: hhmmAMinutos(horaFin)
+    });
+    if (cruce) {
+        return { ok: false, error: 'ocupado', cruce };
+    }
+    const folio = siguienteFolio(fecha);
     const info = sqlite
         .prepare(
-            `INSERT INTO ${C()} (name, hora, dia, telefono, servicio, barbero, estado, creadaEn)
-             VALUES (?, ?, ?, ?, ?, ?, '${ESTADO_CITAS.AGENDADA}', ?)`
+            `INSERT INTO ${C()} (name, hora, horaFin, dia, telefono, servicio, barbero, estado, creadaEn, folio)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+            cifrarNombre(nombre),
+            hora,
+            horaFin || '',
+            fecha,
+            cifrarTelefono(telefono || 'walk-in'),
+            servicio || '',
+            String(barbero || '').trim(),
+            ESTADO_CITAS.CHANCE,
+            new Date().toISOString(),
+            folio
+        );
+    const cita = filaACita(
+        sqlite.prepare(`SELECT * FROM ${C()} WHERE id = ?`).get(info.lastInsertRowid)
+    );
+    return { ok: true, cita };
+}
+
+function crearCita({ telefono, nombre, fecha, hora, servicio, barbero, estado }) {
+    const inicio = hhmmAMinutos(hora);
+    const fin = inicio + minutosServicioCita(servicio);
+    const cruce = cruceHorarioBarbero({
+        barbero,
+        fecha,
+        inicioMin: inicio,
+        finMin: fin
+    });
+    if (cruce || slotOcupado(fecha, hora, undefined, barbero)) {
+        return { ok: false, error: 'ocupado' };
+    }
+    const est =
+        botIdActual() === 'bot2'
+            ? ESTADO_CITAS.AGENDADA
+            : estado === ESTADO_CITAS.PENDIENTE
+              ? ESTADO_CITAS.PENDIENTE
+              : ESTADO_CITAS.AGENDADA;
+
+    const folio = siguienteFolio(fecha);
+    const info = sqlite
+        .prepare(
+            `INSERT INTO ${C()} (name, hora, dia, telefono, servicio, barbero, estado, creadaEn, folio)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
             cifrarNombre(nombre),
@@ -929,7 +1210,9 @@ function crearCita({ telefono, nombre, fecha, hora, servicio, barbero }) {
             cifrarTelefono(telefono),
             servicio || '',
             String(barbero || '').trim(),
-            new Date().toISOString()
+            est,
+            new Date().toISOString(),
+            folio
         );
 
     const cita = filaACita(
@@ -940,35 +1223,36 @@ function crearCita({ telefono, nombre, fecha, hora, servicio, barbero }) {
 
 function slotOcupado(fecha, hora, exceptId, barbero) {
     const barber = String(barbero || '').trim();
+    const ocupan = estadosOcupanSql();
     let row = null;
     if (barber) {
         row = exceptId
             ? sqlite
                   .prepare(
                       `SELECT 1 AS n FROM ${C()}
-                       WHERE dia = ? AND hora = ? AND estado = ? AND barbero = ? AND id != ? LIMIT 1`
+                       WHERE dia = ? AND hora = ? AND estado IN (${ocupan}) AND barbero = ? AND id != ? LIMIT 1`
                   )
-                  .get(fecha, hora, ESTADO_CITAS.AGENDADA, barber, exceptId)
+                  .get(fecha, hora, barber, exceptId)
             : sqlite
                   .prepare(
                       `SELECT 1 AS n FROM ${C()}
-                       WHERE dia = ? AND hora = ? AND estado = ? AND barbero = ? LIMIT 1`
+                       WHERE dia = ? AND hora = ? AND estado IN (${ocupan}) AND barbero = ? LIMIT 1`
                   )
-                  .get(fecha, hora, ESTADO_CITAS.AGENDADA, barber);
+                  .get(fecha, hora, barber);
     } else {
         row = exceptId
             ? sqlite
                   .prepare(
                       `SELECT 1 AS n FROM ${C()}
-                       WHERE dia = ? AND hora = ? AND estado = ? AND id != ? LIMIT 1`
+                       WHERE dia = ? AND hora = ? AND estado IN (${ocupan}) AND id != ? LIMIT 1`
                   )
-                  .get(fecha, hora, ESTADO_CITAS.AGENDADA, exceptId)
+                  .get(fecha, hora, exceptId)
             : sqlite
                   .prepare(
                       `SELECT 1 AS n FROM ${C()}
-                       WHERE dia = ? AND hora = ? AND estado = ? LIMIT 1`
+                       WHERE dia = ? AND hora = ? AND estado IN (${ocupan}) LIMIT 1`
                   )
-                  .get(fecha, hora, ESTADO_CITAS.AGENDADA);
+                  .get(fecha, hora);
     }
     return Boolean(row);
 }
@@ -978,9 +1262,9 @@ function citaPorId(id, telefono) {
         sqlite
             .prepare(
                 `SELECT * FROM ${C()}
-                 WHERE id = ? AND telefono = ? AND estado = ?`
+                 WHERE id = ? AND telefono = ? AND estado IN (${estadosOcupanSql()})`
             )
-            .get(id, cifrarTelefono(telefono), ESTADO_CITAS.AGENDADA)
+            .get(id, cifrarTelefono(telefono))
     );
 }
 
@@ -1007,10 +1291,10 @@ function citasPorTelefono(telefono) {
     return sqlite
         .prepare(
             `SELECT * FROM ${C()}
-             WHERE telefono = ? AND estado = ?
+             WHERE telefono = ? AND estado IN (${estadosOcupanSql()})
              ORDER BY dia, hora`
         )
-        .all(cifrarTelefono(telefono), ESTADO_CITAS.AGENDADA)
+        .all(cifrarTelefono(telefono))
         .map(filaACita);
 }
 
@@ -1018,11 +1302,104 @@ function citasPorFecha(fecha) {
     return sqlite
         .prepare(
             `SELECT * FROM ${C()}
-             WHERE dia = ? AND estado = ?
+             WHERE dia = ? AND estado IN (${estadosOcupanSql()})
              ORDER BY hora`
         )
-        .all(fecha, ESTADO_CITAS.AGENDADA)
+        .all(fecha)
         .map(filaACita);
+}
+
+function citasEntreDias(desde, hasta) {
+    return sqlite
+        .prepare(
+            `SELECT * FROM ${C()}
+             WHERE dia >= ? AND dia <= ?
+             ORDER BY dia, hora, id`
+        )
+        .all(String(desde || ''), String(hasta || ''))
+        .map(filaACita);
+}
+
+function citasPendientes() {
+    return sqlite
+        .prepare(`SELECT * FROM ${C()} WHERE estado = ? ORDER BY dia, hora, id`)
+        .all(ESTADO_CITAS.PENDIENTE)
+        .map(filaACita);
+}
+
+function D() {
+    return tablaDisponibilidad();
+}
+
+function upsertDisponibilidad({ barbero, dia, hora, estado, folio }) {
+    const barber = String(barbero || '').trim();
+    const day = String(dia || '').trim();
+    const hh = String(hora || '').trim();
+    if (!barber || !day || !hh) return { ok: false };
+    sqlite
+        .prepare(
+            `INSERT INTO ${D()} (barbero, dia, hora, estado, folio)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(barbero, dia, hora)
+             DO UPDATE SET estado = excluded.estado, folio = excluded.folio`
+        )
+        .run(barber, day, hh, String(estado || 'libre'), folio == null ? null : Number(folio));
+    return { ok: true };
+}
+
+function listarDisponibilidad(dia, barbero) {
+    const day = String(dia || '').trim();
+    if (!day) return [];
+    const barber = String(barbero || '').trim();
+    const rows = barber
+        ? sqlite
+              .prepare(
+                  `SELECT barbero, dia, hora, estado, folio FROM ${D()}
+                   WHERE dia = ? AND barbero = ? ORDER BY hora`
+              )
+              .all(day, barber)
+        : sqlite
+              .prepare(
+                  `SELECT barbero, dia, hora, estado, folio FROM ${D()}
+                   WHERE dia = ? ORDER BY hora, barbero`
+              )
+              .all(day);
+    return rows.map((r) => ({
+        barbero: r.barbero,
+        dia: r.dia,
+        hora: r.hora,
+        estado: r.estado || 'libre',
+        folio: r.folio == null ? null : Number(r.folio)
+    }));
+}
+
+function confirmarCitaPendiente(id, barbero) {
+    const n = Number(id);
+    if (!Number.isFinite(n) || n < 1) return { ok: false, error: 'folio' };
+    const cita = citaPorFolio(n);
+    if (!cita) return { ok: false, error: 'no_existe' };
+    if (cita.estado !== ESTADO_CITAS.PENDIENTE) {
+        return { ok: false, error: 'estado', cita };
+    }
+    const barber = String(barbero || cita.barbero || '').trim();
+    sqlite
+        .prepare(`UPDATE ${C()} SET estado = ?, barbero = ? WHERE id = ?`)
+        .run(ESTADO_CITAS.AGENDADA, barber, cita.id);
+    return { ok: true, cita: filaACita(sqlite.prepare(`SELECT * FROM ${C()} WHERE id = ?`).get(cita.id)) };
+}
+
+function rechazarCitaPendiente(id) {
+    const n = Number(id);
+    if (!Number.isFinite(n) || n < 1) return { ok: false, error: 'folio' };
+    const cita = citaPorFolio(n);
+    if (!cita) return { ok: false, error: 'no_existe' };
+    if (cita.estado !== ESTADO_CITAS.PENDIENTE) {
+        return { ok: false, error: 'estado', cita };
+    }
+    sqlite
+        .prepare(`UPDATE ${C()} SET estado = ?, canceladaEn = ? WHERE id = ?`)
+        .run(ESTADO_CITAS.RECHAZADA, new Date().toISOString(), cita.id);
+    return { ok: true, cita: filaACita(sqlite.prepare(`SELECT * FROM ${C()} WHERE id = ?`).get(cita.id)) };
 }
 
 function cancelarCita(id, telefono) {
@@ -1030,9 +1407,9 @@ function cancelarCita(id, telefono) {
         sqlite
             .prepare(
                 `SELECT * FROM ${C()}
-                 WHERE id = ? AND telefono = ? AND estado = ?`
+                 WHERE id = ? AND telefono = ? AND estado IN (${estadosOcupanSql()})`
             )
-            .get(id, cifrarTelefono(telefono), ESTADO_CITAS.AGENDADA)
+            .get(id, cifrarTelefono(telefono))
     );
     if (!cita) return { ok: false, error: 'no_encontrada' };
 
@@ -1049,18 +1426,16 @@ function cancelarCitaPorId(id) {
     const n = Number(id);
     if (!Number.isFinite(n) || n < 1) return { ok: false, error: 'folio' };
 
-    const row = sqlite.prepare(`SELECT * FROM ${C()} WHERE id = ?`).get(n);
-    if (!row) return { ok: false, error: 'no_existe' };
-
-    const cita = filaACita(row);
-    if (cita.estado !== ESTADO_CITAS.AGENDADA) {
+    const cita = citaPorFolio(n);
+    if (!cita) return { ok: false, error: 'no_existe' };
+    if (!ESTADOS_OCUPAN_SLOT.includes(cita.estado)) {
         return { ok: false, error: 'estado', cita };
     }
 
     const cuando = new Date().toISOString();
     sqlite
         .prepare(`UPDATE ${C()} SET estado = ?, canceladaEn = ? WHERE id = ?`)
-        .run(ESTADO_CITAS.CANCELADA, cuando, n);
+        .run(ESTADO_CITAS.CANCELADA, cuando, cita.id);
 
     cita.estado = ESTADO_CITAS.CANCELADA;
     cita.canceladaEn = cuando;
@@ -1079,14 +1454,16 @@ function marcarCitasConcluidas(botId = botIdActual()) {
     for (const f of filas) {
         if (!citaYaPaso(f.dia, f.hora)) continue;
         const llegada = String(f.llegadaEstado || '');
-        if (llegada === 'llego' || llegada === 'no_llego') {
+        if (llegada === 'llego' || llegada === 'liberado') {
             upd.run(ESTADO_CITAS.CONCLUIDA, f.id);
             n += 1;
             continue;
         }
-        // Esperando respuesta del admin: no cerrar aún (salvo timeout).
+        // no_llego: espera SI/NO de ¿liberar espacio? No cerrar.
+        if (llegada === 'no_llego') continue;
         const min = minutosHastaCita(f.dia, f.hora);
-        if (min <= -LLEGADA_TIMEOUT_MIN) {
+        const diaVencido = String(f.dia || '') < fechaHoyISO();
+        if (diaVencido || min <= -LLEGADA_TIMEOUT_MIN) {
             upd.run(ESTADO_CITAS.CONCLUIDA, f.id);
             n += 1;
         }
@@ -1140,7 +1517,9 @@ function resumenEstados() {
         .prepare(`SELECT estado, COUNT(*) AS n FROM ${C()} GROUP BY estado`)
         .all();
     const mapa = {
+        [ESTADO_CITAS.PENDIENTE]: 0,
         [ESTADO_CITAS.AGENDADA]: 0,
+        [ESTADO_CITAS.RECHAZADA]: 0,
         [ESTADO_CITAS.CANCELADA]: 0,
         [ESTADO_CITAS.CONCLUIDA]: 0
     };
@@ -1152,11 +1531,12 @@ function listarFilas(botId = botIdActual()) {
     marcarCitasConcluidas(botId);
     const t = tablaCitas(botId);
     return sqlite
-        .prepare(`SELECT id, name, hora, dia, estado FROM ${t} ORDER BY id`)
+        .prepare(`SELECT id, folio, name, hora, dia, estado FROM ${t} ORDER BY id`)
         .all()
         .map((r) => ({
             bot: safeBotId(botId),
             id: r.id,
+            folio: r.folio != null ? Number(r.folio) : r.id,
             name: descifrarCampo(r.name),
             hora: r.hora,
             dia: r.dia,
@@ -1167,7 +1547,53 @@ function listarFilas(botId = botIdActual()) {
 function citaPorFolio(id) {
     const n = Number(id);
     if (!Number.isFinite(n) || n < 1) return null;
+    if (botIdActual() === 'bot2') {
+        const porFolio = sqlite
+            .prepare(`SELECT * FROM ${C()} WHERE folio = ? ORDER BY id DESC LIMIT 1`)
+            .get(n);
+        if (porFolio) return filaACita(porFolio);
+        return filaACita(sqlite.prepare(`SELECT * FROM ${C()} WHERE id = ?`).get(n));
+    }
+    const ocupan = estadosOcupanSql();
+    const hoy = fechaHoyISO();
+    let row = sqlite
+        .prepare(
+            `SELECT * FROM ${C()}
+             WHERE folio = ? AND dia = ? AND estado IN (${ocupan})
+             ORDER BY id DESC LIMIT 1`
+        )
+        .get(n, hoy);
+    if (row) return filaACita(row);
+    row = sqlite
+        .prepare(
+            `SELECT * FROM ${C()}
+             WHERE folio = ? AND estado IN (${ocupan})
+             ORDER BY dia DESC, id DESC LIMIT 1`
+        )
+        .get(n);
+    if (row) return filaACita(row);
     return filaACita(sqlite.prepare(`SELECT * FROM ${C()} WHERE id = ?`).get(n));
+}
+
+function limpiarChances(dia) {
+    const t = C();
+    const d = D();
+    const day = dia ? String(dia) : '';
+    const where = day ? ' WHERE estado = ? AND dia = ?' : ' WHERE estado = ?';
+    const args = day ? [ESTADO_CITAS.CHANCE, day] : [ESTADO_CITAS.CHANCE];
+    const info = sqlite.prepare(`DELETE FROM ${t}${where}`).run(...args);
+    try {
+        if (day) {
+            sqlite.prepare(`DELETE FROM ${d} WHERE folio IS NOT NULL AND dia = ?`).run(day);
+        }
+    } catch {
+        /* disponibilidad opcional */
+    }
+    return { ok: true, borrados: info.changes || 0, dia: day || 'todos' };
+}
+
+function resetFoliosDia(dia = fechaHoyISO()) {
+    return limpiarChances(dia);
 }
 
 function citasEsperaLlegada() {
@@ -1645,24 +2071,25 @@ function borrarClienteBot(id) {
     return { ok: true, cliente: actual };
 }
 
-console.log('DB SQLite habilitada:', DB_PATH);
-console.log('DB Pagos/Clientes:', PAGOS_DB_PATH);
-console.log('Credenciales cifradas AES-256-GCM:', credentials.CREDS_PATH);
-console.log('Estados cita:', Object.values(ESTADO_CITAS).join(' | '));
-console.log('Estados ticket:', Object.values(ESTADO_TICKETS).join(' | '));
-console.log('Bot actual:', botIdActual(), '| tablas:', tablaCitas(), '+', tablaTickets());
-console.log('Tablas por bot (sin mezclar):');
-console.table(resumenTablasBots());
-console.log(`Citas de ${botIdActual()}:`);
-console.table(listarFilas());
-console.log('Tabla tickets (folio | name | estado):');
-console.table(listarTicketsFilas());
-console.log('Tabla clientesbots (nombre | negocio | fecha_pago | pago_anterior):');
-console.table(listarClientesBots());
-console.log('Tabla clientes_agenda (nombre | telefono | negocio | notas):');
-console.table(listarClientesAgenda());
-
-if (require.main === module) {
+const verTablasDb = require.main === module || process.env.LOG_DB === '1';
+console.log(`DB lista: ${botIdActual()} → ${tablaCitas()}`);
+if (verTablasDb) {
+    console.log('DB SQLite habilitada:', DB_PATH);
+    console.log('DB Pagos/Clientes:', PAGOS_DB_PATH);
+    console.log('Tablas por bot (sin mezclar):');
+    console.table(resumenTablasBots());
+    console.log(`Citas de ${botIdActual()}:`);
+    console.table(listarFilas());
+    if (ticketsHabilitados()) {
+        console.log('Tabla tickets (folio | name | estado):');
+        console.table(listarTicketsFilas());
+    }
+    console.log('Tabla clientesbots (nombre | negocio | fecha_pago | pago_anterior):');
+    console.table(listarClientesBots());
+    console.log('Tabla clientes_agenda (nombre | telefono | negocio | notas):');
+    console.table(listarClientesAgenda());
+    console.log('Tabla barberos (nombre | dias | horaInicio | horaFin):');
+    console.table(listarBarberos());
     console.log('citas.db listo (una tabla por bot).');
 }
 
@@ -1675,8 +2102,20 @@ module.exports = {
     botIdActual,
     tablaCitas,
     tablaTickets,
+    tablaDisponibilidad,
+    upsertDisponibilidad,
+    listarDisponibilidad,
+    horarioBarbero,
+    listarBarberos,
+    ticketsHabilitados,
     resumenTablasBots,
     crearCita,
+    crearChance,
+    folioDe,
+    siguienteFolio,
+    limpiarChances,
+    resetFoliosDia,
+    cruceHorarioBarbero,
     crearSolicitudAsesor,
     ultimaSolicitudPorTelefono,
     ticketPorId,
@@ -1692,8 +2131,12 @@ module.exports = {
     slotOcupado,
     citasPorTelefono,
     citasPorFecha,
+    citasEntreDias,
     cancelarCita,
     cancelarCitaPorId,
+    citasPendientes,
+    confirmarCitaPendiente,
+    rechazarCitaPendiente,
     citasAgendadas,
     citasConcluidas,
     citasCanceladas,
