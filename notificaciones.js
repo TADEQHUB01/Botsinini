@@ -176,13 +176,11 @@ function destinosAvisoCita(cita) {
     };
     if (menusBot.esBarberia()) {
         const diezAjustech = diezDigitos(NUMERO_ADMIN);
-        const addTel = (numero) => {
-            const jid = jidDeTelefono(numero);
-            if (!jid) return;
-            if (diezDigitos(jid) === diezAjustech) return;
-            add(jid);
-        };
-        addTel(telefonoBarbero(cita?.barbero));
+        const diez = diezDigitos(telefonoBarbero(cita?.barbero));
+        if (diez.length === 10 && diez !== diezAjustech) {
+            add(`521${diez}@c.us`);
+            add(`52${diez}@c.us`);
+        }
         return dests;
     }
     add(destino());
@@ -207,9 +205,21 @@ async function avisar(texto) {
 }
 
 async function avisarStaffCita(cita, texto) {
+    const ya = new Set();
     let ok = false;
     for (const dest of destinosAvisoCita(cita)) {
-        if (await avisarA(dest, texto)) ok = true;
+        const diez = diezDigitos(dest);
+        if (diez && ya.has(diez)) continue;
+        if (await avisarA(dest, texto)) {
+            if (diez) ya.add(diez);
+            ok = true;
+        }
+    }
+    if (!ok && menusBot.esBarberia()) {
+        console.warn(
+            `[aviso] No se pudo avisar a ${cita?.barbero || '(sin barbero)'} ` +
+                `(tel=${telefonoBarbero(cita?.barbero) || 'vacío'})`
+        );
     }
     return ok;
 }

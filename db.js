@@ -131,7 +131,7 @@ const HORARIOS_BARBEROS_SEED = Object.freeze([
     {
         id: 1,
         nombre: 'Hugo',
-        dias: 'Lunes,Martes,Miércoles,Jueves,Viernes,Sábado,Domingo',
+        dias: 'Lunes,Martes,Jueves,Viernes,Sábado,Domingo',
         horaInicio: '11:00',
         horaFin: '20:00',
         telefono: '3223487678'
@@ -139,7 +139,7 @@ const HORARIOS_BARBEROS_SEED = Object.freeze([
     {
         id: 2,
         nombre: 'Ricardo',
-        dias: 'Lunes,Martes,Jueves,Viernes,Sábado,Domingo',
+        dias: 'Lunes,Miércoles,Jueves,Viernes,Sábado,Domingo',
         horaInicio: '11:00',
         horaFin: '20:00',
         telefono: '6442367197'
@@ -147,7 +147,7 @@ const HORARIOS_BARBEROS_SEED = Object.freeze([
     {
         id: 3,
         nombre: 'Alex',
-        dias: 'Lunes,Miércoles,Jueves,Viernes,Sábado,Domingo',
+        dias: 'Lunes,Martes,Miércoles,Jueves,Viernes,Sábado,Domingo',
         horaInicio: '11:00',
         horaFin: '20:00',
         telefono: '3337272520'

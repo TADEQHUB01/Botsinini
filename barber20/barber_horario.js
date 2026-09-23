@@ -18,7 +18,7 @@ function guardar(data) {
 }
 
 function snapshot() {
-    return { ...leer() };
+    return {...leer() };
 }
 
 function diaSemanaISO(iso) {
@@ -89,9 +89,10 @@ function aperturaSabado(fecha) {
     const data = leer();
     if (!fecha || !esSabadoISO(fecha)) return '';
     if (data.saturdayDate !== fecha) return '';
-    return data.saturdayOpenHour === '11'
-        ? `${data.saturdayOpenHour}:00`
-        : '';
+    if (!data.saturdaycloseHour) return '18:30';
+    return data.saturdayOpenHour === '11' ?
+        `${data.saturdayOpenHour}:00` :
+        '';
 }
 
 function aperturaDomingo(fecha) {
