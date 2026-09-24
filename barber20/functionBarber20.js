@@ -11,9 +11,10 @@ function comandosBarberos() {
         '*Cliente*\n' +
         '• *hola* / *menú*\n' +
         '• *1* / *barbería* — elige servicio y te pregunta si agendar (*SI* / *NO*)\n' +
-        '   1️⃣ Barba y corte (40)\n' +
-        '   2️⃣ Barba (20)\n' +
         '   3️⃣ Corte (20)\n' +
+        '   2️⃣ Barba (20)\n' +
+        '   1️⃣ Barba y corte (40)\n' +
+        '      corte + barba + tinte\n' +
         '   4️⃣ Servicio premium (80)\n' +
         '   5️⃣ Tinte de barba (40)\n\n' +
         '• *3* / *horario*\n' +
@@ -28,7 +29,7 @@ function comandosBarberos() {
         '• *11* pausa comida  ·  *12* fin comida  ·  *13* resumen  ·  *14* logout\n' +
         '• El barbero *no confirma*: el cliente agenda y ya quedó\n\n' +
         '🕒 *Turnos*\n' +
-        '• Hugo trabaja todos los días\n' +
+        '• Hugo descansa miercoles\n' +
         '• Alex descansa *martes*\n' +
         '• Ricardo descansa *miércoles*\n' +
         '• Horario: 11:00 – 20:00\n\n' +
@@ -125,8 +126,7 @@ function registrarChance({ cliente, servicio, barbero, slotHora, activos }) {
     return {
         ok: true,
         item,
-        mensaje:
-            `🟢 *Chance registrado*\n\n` +
+        mensaje: `🟢 *Chance registrado*\n\n` +
             `Barbero: *${barber}*\n` +
             `Cliente: *${nombre}*\n` +
             `Servicio: *${serv}*\n` +
@@ -157,7 +157,7 @@ function textoPendientes(lista) {
         );
     }
     const lineas = lista.map(
-        (c) =>
+            (c) =>
             `• Folio *${c.folio != null ? c.folio : c.id}* — ${c.nombre}\n` +
             `  ${c.fecha} ${c.hora} | ${c.servicio}${c.barbero ? ` | ${c.barbero}` : ''}`
     );
@@ -590,7 +590,7 @@ function elegirRespuesta(texto, ctx) {
             return textoSubmenuBarberia();
         case '3':
             console.log('switch -> barberia horario');
-            return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Alex descansa martes. Ricardo descansa miércoles. Hugo trabaja todos los días.');
+            return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Alex trabaja todos los días. Ricardo descansa miércoles. Hugo descansa miércoles.');
         default:
             break;
     }
@@ -605,7 +605,7 @@ function elegirRespuesta(texto, ctx) {
     }
     if (t.includes('horario') || t.includes('cuando abren') || t.includes('a que hora')) {
         console.log('if -> barberia horario');
-        return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Alex descansa martes. Ricardo descansa miércoles. Hugo trabaja todos los días.');
+        return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Alex trabaja todos los días. Ricardo descansa miércoles. Hugo descansa miércoles.');
     }
     if (t.includes('contacto') || t.includes('asesor')) {
         console.log('if -> barberia contacto');

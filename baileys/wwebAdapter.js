@@ -68,9 +68,9 @@ function inboundAMsg(inbound, sock, propioWweb) {
     const fromIn = jidCorto(inbound.from);
     const from = inbound.fromMe ? propioWweb || fromIn : fromIn;
     const to = inbound.fromMe ? chat : '';
-    const alt = jidCorto(inbound.remoteJidAlt);
-    const altLid = alt.endsWith('@lid') ? alt : '';
-    const altPn = alt.endsWith('@c.us') ? alt : '';
+    const alts = [inbound.remoteJidAlt, inbound.participantAlt, inbound.senderPn].map(jidCorto);
+    const altLid = alts.find((x) => x.endsWith('@lid')) || '';
+    const altPn = alts.find((x) => x.endsWith('@c.us')) || '';
     const chatLid = chat.endsWith('@lid') ? chat : altLid;
     const chatPn = chat.endsWith('@c.us') ? chat : altPn;
     return {

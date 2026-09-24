@@ -1,15 +1,10 @@
 /**
  * Login del dueño/estilista en bot2.
- * El número de alta es el dueño; login hugo|ricardo|alex|salon carga su menú.
+ * Entra solo el teléfono registrado de ese barbero (logins_barberos.js).
  */
-const sesiones = new Map();
+const { ESTILISTAS, checklogin, recordarLid } = require('./logins_barberos');
 
-const ESTILISTAS = Object.freeze([
-    { user: 'hugo', nombre: 'Hugo', menu: 'barberia' },
-    { user: 'ricardo', nombre: 'Ricardo', menu: 'barberia' },
-    { user: 'alex', nombre: 'Alex', menu: 'barberia' },
-    { user: 'salon', nombre: 'Salón', menu: 'salon' }
-]);
+const sesiones = new Map();
 
 function normalizar(texto) {
     return String(texto || '')
@@ -48,6 +43,7 @@ function clavesSesion(from, idsExtra) {
         const k = claveChat(id);
         if (!k) return;
         out.add(k);
+        if (k.includes('@lid')) return;
         const diez = k.replace(/\D/g, '').slice(-10);
         if (diez.length === 10) out.add(diez);
     };
@@ -61,21 +57,56 @@ function quiereLogout(texto) {
     return t === 'logout' || t === 'cerrar sesion' || t === 'cerrar sesión';
 }
 
-function login(from, texto, idsExtra) {
-    const est = parsearLogin(texto);
-    if (!est) {
-        return (
-            'No reconocí ese usuario.\n\n' +
-            'Usa:\n' +
-            '• *login hugo*\n' +
-            '• *login ricardo*\n' +
-            '• *login alex*\n' +
-            '• *login salon*'
-        );
+function ligarLids(est, from) {
+    if (!est || typeof recordarLid !== 'function') return;
+    if (String(from || '').includes('@lid')) recordarLid(from, est.telefono);
+}
+
+function claveSesionEst(est, from) {
+    const diez = String(est?.telefono || '').replace(/\D/g, '').slice(-10);
+    return diez.length === 10 ? diez : claveChat(from);
+}
+
+function abrirSesion(est, from) {
+    const ses = { ...est, from: claveChat(from), loggedAt: Date.now() };
+    ligarLids(est, from);
+    const key = claveSesionEst(est, from);
+    sesiones.set(key, ses);
+    if (String(from || '').includes('@lid') && checklogin(from)?.user === est.user) {
+        sesiones.set(claveChat(from), ses);
     }
-    const key = claveChat(from);
-    const ses = { ...est, from: key, loggedAt: Date.now() };
-    for (const k of clavesSesion(from, idsExtra)) sesiones.set(k, ses);
+    return ses;
+}
+
+/** fromMe (celular de la barbería) = Alex. El LID/teléfono del chat = Hugo o Ricardo. */
+function quienEscribe(from, opts = {}) {
+    if (opts.fromMe) {
+        return ESTILISTAS.find((e) => e.user === 'alex') || null;
+    }
+    return checklogin(from) || null;
+}
+
+function flagsLogin(extra) {
+    if (extra && typeof extra === 'object' && !Array.isArray(extra)) return extra;
+    return {};
+}
+
+function asegurarSesionPorTelefono(from, extra) {
+    const est = quienEscribe(from, flagsLogin(extra));
+    if (!est) return null;
+    return sesionDe(from) || sesionDe(est.telefono) || abrirSesion(est, from);
+}
+
+function login(from, texto, extra) {
+    const porTel = quienEscribe(from, flagsLogin(extra));
+    if (!porTel) {
+        return 'Este número no está autorizado para login de barbero.';
+    }
+    const pedido = parsearLogin(texto);
+    if (pedido && pedido.user !== porTel.user) {
+        return `Este teléfono es de *${porTel.nombre}*. No puedes entrar como *${pedido.nombre}*.`;
+    }
+    const ses = abrirSesion(porTel, from);
     return textoMenuEstilista(ses);
 }
 
@@ -107,9 +138,7 @@ function textoMenuEstilista(ses) {
         return (
             '💈 *Estilista*\n\n' +
             'Primero entra:\n' +
-            '• *login hugo*\n' +
-            '• *login ricardo*\n' +
-            '• *login alex* (admin, agenda a mano)'
+            'Escribe desde el teléfono registrado de Hugo, Ricardo o Alex.'
         );
     }
     if (ses.user === 'alex') {
@@ -125,9 +154,7 @@ function textoMenuEstilista(ses) {
             '11. Pausa comida\n' +
             '12. Fin comida\n' +
             '13. Resumen ventas\n' +
-            '14. Logout\n\n' +
-            'El cliente agenda y ya quedó. No hay confirmar.\n' +
-            'Guardar/cancelar en un flujo: *1* / *SI*  ·  *2* / *NO*'
+            '14. Logout\n\n'
         );
     }
     return (
@@ -140,7 +167,6 @@ function textoMenuEstilista(ses) {
         '9. Agenda\n' +
         '11. Pausa comida\n' +
         '12. Fin comida\n' +
-        '13. Resumen ventas\n' +
         '14. Logout\n\n' +
         'La cita del cliente ya queda agendada. Solo *Alex* agrega citas a mano.'
     );
@@ -149,11 +175,12 @@ function textoMenuEstilista(ses) {
 function textoMenuBarberiaServicios() {
     return (
         '💈 *Servicios barbería*\n\n' +
-        '1. Barba y corte — *40 min*\n' +
-        '2. Barba — *20 min*\n' +
-        '3. Corte — *20 min*\n' +
+        '1. Corte — *20 min*\n' +
+        '2. Barba y corte — *40 min*\n' +
+        '3. Barba — *20 min*\n' +
         '4. Servicio premium — *80 min*\n' +
-        '5. Tinte de barba — *40 min*\n\n' +
+        '5. Tinte de barba — *40 min*\n' +
+        '6. Corte + barba y tinte — *40 min*\n\n' +
         'Walk-in:\n' +
         '*chance Nombre corte*\n' +
         'Ejemplo: *chance María barba y corte*'
@@ -177,6 +204,8 @@ function quiereMenuEstilista(texto) {
 
 const SERVICIOS_CHANCE = Object.freeze([
     { key: 'servicio premium', nombre: 'Servicio premium' },
+    { key: 'corte + barba y tinte', nombre: 'Corte + barba y tinte' },
+    { key: 'corte barba y tinte', nombre: 'Corte + barba y tinte' },
     { key: 'tinte de barba', nombre: 'Tinte de barba' },
     { key: 'barba y corte', nombre: 'Barba y corte' },
     { key: 'premium', nombre: 'Servicio premium' },
@@ -227,6 +256,9 @@ function parsearChanceClienteServicio(texto) {
 
 module.exports = {
     ESTILISTAS,
+    checklogin,
+    quienEscribe,
+    asegurarSesionPorTelefono,
     quiereLogin,
     parsearLogin,
     login,

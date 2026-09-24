@@ -893,7 +893,7 @@ async function manejarInactividad(from) {
 }
 
 function textoMenu() {
-    if (menusBot.esTaller()) return MENU;
+    if (menusBot.esTaller() || menusBot.esBarberia()) return MENU;
     return conEstadoHorario(MENU);
 }
 
@@ -1330,18 +1330,30 @@ function puedeCancelarOperador(msg, idsExtra) {
     return menusBot.esBarberia() && puedeUsarChance(msg, idsExtra);
 }
 
+function idEstilistaDelMsg(msg) {
+    if (msg.fromMe || phones.esDuenioLineaActual(msg.from)) {
+        return phones.jidsDuenioLinea()[0] || msg.from;
+    }
+    return msg.from;
+}
+
 async function responderComandosLinea(msg, texto, idsExtra) {
     const id = idMensaje(msg);
     const idsOp = idsOperadorLinea(msg, idsExtra);
     const destEst = destRespuestaLinea(msg);
+    const quienEst = idEstilistaDelMsg(msg);
     if (menusBot.esBarberia() && citas.loginEstilista) {
         const login = citas.loginEstilista;
+        const flagsEst = { fromMe: Boolean(msg.fromMe) };
+        if (typeof login.asegurarSesionPorTelefono === 'function') {
+            login.asegurarSesionPorTelefono(quienEst, flagsEst);
+        }
         if (login.quiereLogin(texto) || login.quiereLogout(texto)) {
             respondidos.add(id);
             const outLog = login.quiereLogin(texto)
-                ? login.login(destEst, msg.body, idsOp)
-                : login.logout(destEst, idsOp);
-            console.log(`Login estilista → ${destEst}`);
+                ? login.login(quienEst, msg.body, flagsEst)
+                : login.logout(quienEst, idsOp);
+            console.log(`Login estilista ${msg.fromMe ? 'alex(fromMe)' : quienEst} → ${destEst}`);
             const okLog = await enviarAChatLinea(msg, outLog, idsExtra);
             if (!okLog) respondidos.delete(id);
             return true;
@@ -1395,9 +1407,10 @@ async function responderComandosLinea(msg, texto, idsExtra) {
         if (!okCmdBot) respondidos.delete(id);
         return true;
     }
-    const outEst = respuestaEstilistaBot2(destEst, texto, msg.body, {
-        duenio: true,
-        ids: idsOp
+    const outEst = respuestaEstilistaBot2(quienEst, texto, msg.body, {
+        duenio: Boolean(msg.fromMe || phones.esDuenioLineaActual(msg.from)),
+        fromMe: Boolean(msg.fromMe),
+        ids: msg.fromMe ? phones.jidsDuenioLinea() : [quienEst]
     });
     if (outEst) {
         respondidos.add(id);
@@ -1801,12 +1814,16 @@ function respuestaEstilistaBot2(from, texto, textoOriginal, opts = {}) {
     const login = citas.loginEstilista;
     if (!login) return null;
     const ids = listaIds(opts.ids);
-    const ses =
-        login.sesionDe(from) ||
-        ids.map((id) => login.sesionDe(id)).find(Boolean);
+    if (typeof login.asegurarSesionPorTelefono === 'function') {
+        login.asegurarSesionPorTelefono(from, { fromMe: Boolean(opts.fromMe) });
+    }
+    if (citas.tieneSesionAdmin(from, ids)) {
+        return citas.manejarAdmin(from, textoOriginal, ids);
+    }
+    if (login.quiereLogin(texto)) return login.login(from, textoOriginal, { fromMe: Boolean(opts.fromMe) });
+    const ses = login.sesionDe(from) || login.sesionDe(String(from).replace(/\D/g, '').slice(-10));
     const operador = Boolean(opts.duenio || ses);
     if (!operador) return null;
-    if (login.quiereLogin(texto)) return login.login(from, textoOriginal, ids);
     if (login.quiereLogout(texto)) return login.logout(from, ids);
     {
         const outNum = citas.manejarMenuNumeroAdmin(from, textoOriginal, ids);
@@ -1841,6 +1858,7 @@ function respuestaEstilistaBot2(from, texto, textoOriginal, opts = {}) {
     if (citas.quiereDisponibilidad(texto) && login.sesionDe(from)) {
         return citas.textoDisponibilidadAdmin(texto);
     }
+    if (ses) return login.textoMenuEstilista(ses);
     return null;
 }
 
@@ -2924,9 +2942,11 @@ async function responder(msg) {
 
     {
         const destEst = destRespuestaLinea(msg);
-        const outEst = respuestaEstilistaBot2(destEst, texto, msg.body, {
-            duenio: esDuenioChat,
-            ids: idsCliente
+        const quienEst = idEstilistaDelMsg(msg);
+        const outEst = respuestaEstilistaBot2(quienEst, texto, msg.body, {
+            duenio: phones.esDuenioLineaActual(actor) || phones.esDuenioLineaActual(msg.from),
+            fromMe: Boolean(msg.fromMe),
+            ids: [quienEst]
         });
         if (outEst) {
             respondidos.add(id);

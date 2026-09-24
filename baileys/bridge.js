@@ -53,6 +53,8 @@ function normalizarInbound(id, raw = {}) {
         from,
         chatId: remoteJid,
         remoteJidAlt: jidAChatId(key.remoteJidAlt || ''),
+        participantAlt: jidAChatId(key.participantAlt || ''),
+        senderPn: jidAChatId(key.senderPn || raw.senderPn || ''),
         fromMe: Boolean(key.fromMe),
         author: participant || null,
         body: texto,

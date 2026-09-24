@@ -27,46 +27,38 @@ module.exports = function perfilBarberia() {
             { n: '2', nombre: 'Salón', keys: ['salón', 'salon', 'diseño de color', 'corte de dama'] }
         ],
         pideServicio: 'Barbería agenda hora. Salón: alguien se pondrá en contacto.',
-        menu:
-            '💈✨ Hola, un Gusto soy el chatbot de la barbería. ¿En qué puedo ayudarte?\n\n' +
+        menu: '💈✨ Hola, un Gusto soy el chatbot de la barbería. ¿En qué puedo ayudarte?\n\n' +
             'Escribe el número o la palabra:\n' +
             '1️⃣ 💈 Barbería\n' +
             '2️⃣ ✂️ Salón\n' +
             '3️⃣ 🕰️ Horario\n' +
+            '4️⃣ 📅 Mis Citas\n\n' +
             'Si te equivocaste, escribe *salir* para volver al menú.\n\n' +
             'También puedes escribir: *barbería*, *salón* o *mis citas*.\n\n' +
             '📍 *Ubicación:* 5271 Av. Sierra de Tapalpa',
-        boletin:
-            '💈 Promociones:\n\n' +
+        boletin: '💈 Promociones:\n\n' +
             '💈 Barbería: *$150 MXN*\n' +
             '🎨 Salón / color: *$300 MXN*\n' +
             '✂️ Corte de dama: *$220 MXN*\n\n',
         respuestas: {
             ...respuestasComunes(marca),
-            limitado:
-                'Esa opción no está en el menú.\n\n' +
-                'Escribe *menú* o el número: *1* barbería, *2* salón, *3* horario.',
-            descripcion:
-                '💈 Barberia 2.0 Cerro de tapalpa.\n\n' +
+            limitado: 'Esa opción no está en el menú.\n\n' +
+                'Escribe *menú* o el número: *1* barbería, *2* salón, *3* horario, *4* mis citas.',
+            descripcion: '💈 Barberia 2.0 Cerro de tapalpa.\n\n' +
                 'Dos áreas:\n' +
                 '• 💈 Barbería — agenda hora (ya queda, nadie confirma)\n' +
                 '• ✂️ Salón — alguien se pondrá en contacto\n\n' +
                 'Escribe *1* o *2*.',
-            servicios:
-                '💈 Servicios:\n\n' +
+            servicios: '💈 Servicios:\n\n' +
                 textoDeStock(stock) +
                 '\n\n*Barbería*: elige servicio y agenda.\n*Salón*: alguien se pondrá en contacto.',
-            cotizacion:
-                '🪑 ¿Quieres agendar?\n\n' +
+            cotizacion: '🪑 ¿Quieres agendar?\n\n' +
                 'Entra a *barbería*, elige el servicio y responde *SI* o *NO*.',
-            horario:
-                '💈 Horario: *11:00 a 20:00* (hora de México).\n' +
-                'Alex descansa *martes*. Ricardo descansa *miércoles*. Hugo trabaja todos los días.',
-            asesor:
-                'Si requieres ayuda, dime con quién quieres hablar:\n' +
+            horario: '💈 Horario: *11:00 a 20:00* (hora de México).\n' +
+                'Alex Lunes a domingo *. Ricardo descansa *martes*. Hugo descnasa los miercoles.',
+            asesor: 'Si requieres ayuda, dime con quién quieres hablar:\n' +
                 '*Hugo*, *Ricardo* o *Alex*.',
-            contacto:
-                'Si requieres ayuda, escribe el nombre de quien buscas:\n' +
+            contacto: 'Si requieres ayuda, escribe el nombre de quien buscas:\n' +
                 '*Hugo*, *Ricardo* o *Alex*.'
         }
     };
