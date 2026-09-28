@@ -173,15 +173,11 @@ function textoMenuEstilista(ses) {
 }
 
 function textoMenuBarberiaServicios() {
+    const barber = require('./functionBarber20');
     return (
         '💈 *Servicios barbería*\n\n' +
-        '1. Corte — *20 min*\n' +
-        '2. Barba y corte — *40 min*\n' +
-        '3. Barba — *20 min*\n' +
-        '4. Servicio premium — *80 min*\n' +
-        '5. Tinte de barba — *40 min*\n' +
-        '6. Corte + barba y tinte — *40 min*\n\n' +
-        'Walk-in:\n' +
+        barber.textoListaServiciosBarber({ incluirAdmin: true, duraciones: true }) +
+        '\n\nWalk-in:\n' +
         '*chance Nombre corte*\n' +
         'Ejemplo: *chance María barba y corte*'
     );

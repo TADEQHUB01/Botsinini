@@ -775,13 +775,8 @@ function iniciarAgregarCitaAdmin(from, idsExtra) {
     return (
         '📅 *Agregar cita* (manual / llamada)\n\n' +
         'Selecciona el servicio:\n' +
-        '1. Corte\n' +
-        '2. Barba y corte\n' +
-        '3. Barba\n' +
-        '4. Servicio premium\n' +
-        '5. Tinte de barba\n' +
-        '6. Corte + barba y tinte\n\n' +
-        'El salón no se agenda aquí. Escribe el número o el nombre.'
+        moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+        '\n\nEl salón no se agenda aquí. Escribe el número o el nombre.'
     );
 }
 
@@ -1237,14 +1232,7 @@ function manejarRechazarCitaEstilista(texto) {
 // BARBERIA: flujo chance y selección manual de barbero
 // ============================================================================
 function textoServiciosChance() {
-    return (
-        '1. Corte\n' +
-        '2. Barba y corte\n' +
-        '3. Barba\n' +
-        '4. Servicio premium\n' +
-        '5. Tinte de barba\n' +
-        '6. Corte + barba y tinte'
-    );
+    return moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true });
 }
 
 function iniciarChanceAdmin(from, textoOriginal, idsExtra) {
@@ -1283,15 +1271,9 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
     }
 
     if (sesion.paso === 'servicio_inicial') {
-        const servicios = {
-            '1': 'Corte',
-            '2': 'Barba y corte',
-            '3': 'Barba',
-            '4': 'Servicio premium',
-            '5': 'Tinte de barba',
-            '6': 'Corte + barba y tinte'
-        };
-        const servicio = servicios[t] || servicioBarberia(textoOriginal, textoOriginal);
+        const servicio =
+            moduloBarberia().parsearServicioBarberNumero(textoOriginal) ||
+            servicioBarberia(textoOriginal, textoOriginal);
         if (!['barba y corte', 'barba', 'corte', 'servicio premium', 'barba y tinte', 'tinte de barba', 'corte + barba y tinte', 'corte barba y tinte'].includes(normalizarTexto(servicio))) {
             return 'Elige 1 a 6: corte, barba y corte, barba, servicio premium, tinte de barba o corte + barba y tinte.';
         }
@@ -1478,13 +1460,8 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
             sesion.paso = 'servicio_inicial';
             return (
                 'Selecciona el servicio:\n' +
-                '1. Corte\n' +
-                '2. Barba y corte\n' +
-                '3. Barba\n' +
-                '4. Servicio premium\n' +
-                '5. Tinte de barba\n' +
-                '6. Corte + barba y tinte\n\n' +
-                'El salón no se agenda aquí. Escribe el número o el nombre.'
+                moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+                '\n\nEl salón no se agenda aquí. Escribe el número o el nombre.'
             );
         }
         if (menusBot.esDemo()) {
@@ -1644,15 +1621,9 @@ function manejarChanceAdmin(from, textoOriginal, idsExtra) {
     }
 
     if (sesion.paso === 'servicio') {
-        const opciones = {
-            '1': 'Corte',
-            '2': 'Barba y corte',
-            '3': 'Barba',
-            '4': 'Servicio premium',
-            '5': 'Tinte de barba',
-            '6': 'Corte + barba y tinte'
-        };
-        const servicio = opciones[t] || servicioBarberia(textoOriginal, textoOriginal);
+        const servicio =
+            moduloBarberia().parsearServicioBarberNumero(textoOriginal) ||
+            servicioBarberia(textoOriginal, textoOriginal);
         if (!['corte', 'barba', 'barba y corte', 'servicio premium', 'barba y tinte', 'tinte de barba', 'corte + barba y tinte', 'corte barba y tinte'].includes(normalizarTexto(servicio))) {
             return `Servicio?\n${textoServiciosChance()}`;
         }
@@ -2160,18 +2131,8 @@ function parsearServicioBarberDirecto(textoOriginal) {
 }
 
 function resolverServicioBarberSesion(textoOriginal) {
-    const t = normalizarTexto(textoOriginal);
-    if (t === '1' || t.startsWith('1.') || t.startsWith('1)') || t.startsWith('1 ')) return 'Corte';
-    if (t === '2' || t.startsWith('2.') || t.startsWith('2)') || t.startsWith('2 ')) return 'Barba y corte';
-    if (t === '3' || t.startsWith('3.') || t.startsWith('3)') || t.startsWith('3 ')) return 'Barba';
-    if (t === '4' || t.startsWith('4.') || t.includes('premium')) return 'Servicio premium';
-    if (t === '6' || t.startsWith('6.') || (t.includes('corte') && t.includes('barba') && t.includes('tinte')) || t.includes('corte + barba')) {
-        return 'Corte + barba y tinte';
-    }
-    if (t === '5' || t.startsWith('5.') || (t.includes('barba') && t.includes('tinte')) || t.includes('tinte de barba')) return 'Tinte de barba';
-    if (t.includes('barba') && t.includes('corte')) return 'Barba y corte';
-    if (t.includes('barba') && !t.includes('tinte')) return 'Barba';
-    if (t === 'corte' || t.includes('corte')) return 'Corte';
+    const porNumero = moduloBarberia().parsearServicioBarberNumero(textoOriginal);
+    if (porNumero) return porNumero;
     return parsearServicioBarberDirecto(textoOriginal);
 }
 
@@ -2181,13 +2142,8 @@ function textoServiciosBarber() {
     }
     return (
         '💈 *Barbería*\n\n' +
-        '1. Corte\n' +
-        '2. Barba y corte\n' +
-        '3. Barba\n' +
-        '4. Servicio premium\n' +
-        '5. Tinte de barba\n' +
-        '6. Corte + barba y tinte\n\n' +
-        'Elige un servicio para preguntarte si quieres agendar.'
+        moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+        '\n\nElige un servicio para preguntarte si quieres agendar.'
     );
 }
 
@@ -2816,13 +2772,8 @@ function manejar(from, textoOriginal, idsExtra) {
         if (esBarberia()) {
             return (
                 '¿Qué servicio de *barbería* necesitas?\n' +
-                '1. Corte\n' +
-                '2. Barba y corte\n' +
-                '3. Barba\n' +
-                '4. Servicio premium\n' +
-                '5. Tinte de barba\n' +
-                '6. Corte + barba y tinte\n\n' +
-                'El *salón* no se agenda aquí. Escribe *salir* y luego *salón*.'
+                moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+                '\n\nEl *salón* no se agenda aquí. Escribe *salir* y luego *salón*.'
             );
         }
         if (esTaller() || menusBot.esDemo()) {
@@ -2849,15 +2800,9 @@ function manejar(from, textoOriginal, idsExtra) {
         }
         let servicio = String(textoOriginal || '').trim();
         if (esBarberia()) {
-            const opcionesBarber = {
-                '1': 'Corte',
-                '2': 'Barba y corte',
-                '3': 'Barba',
-                '4': 'Servicio premium',
-                '5': 'Tinte de barba',
-                '6': 'Corte + barba y tinte'
-            };
-            servicio = opcionesBarber[t] || servicioBarberia(textoOriginal, textoOriginal);
+            servicio =
+                moduloBarberia().parsearServicioBarberNumero(textoOriginal) ||
+                servicioBarberia(textoOriginal, textoOriginal);
             if (!['barba y corte', 'barba', 'corte', 'barberia', 'servicio premium', 'barba y tinte', 'tinte de barba', 'corte + barba y tinte', 'corte barba y tinte'].includes(normalizarTexto(servicio))) {
                 return 'Elige 1 a 6 (corte, barba y corte, barba, servicio premium, tinte de barba o corte + barba y tinte). El salón se pide con *salón*.';
             }
