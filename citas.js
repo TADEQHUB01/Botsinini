@@ -230,8 +230,16 @@ function esHoraValidaHangar(hhmm, fecha) {
 
 function textoRangoHora(fecha) {
     if (esBarberia()) {
-        if (barberHorario.esSabadoISO(fecha)) return '11:00 y 18:30 (sábado)';
-        if (barberHorario.esDomingoISO(fecha)) return '11:00 y 3 pm (domingo)';
+        try {
+            if (typeof barberHorario.esSabadoISO === 'function' && barberHorario.esSabadoISO(fecha)) {
+                return '11:00 y 18:30 (sábado)';
+            }
+            if (typeof barberHorario.esDomingoISO === 'function' && barberHorario.esDomingoISO(fecha)) {
+                return '11:00 y 3 pm (domingo)';
+            }
+        } catch (err) {
+            console.warn('textoRangoHora:', err.message || err);
+        }
         return '11:00 y 8 pm';
     }
     if (esTaller()) {
@@ -381,22 +389,36 @@ function barberoOcupadoPorChance(fecha, hora, barbero, duracionMin = 20) {
     return inicio < chanceFin && inicio + duracionMin > chanceInicio;
 }
 
+function horaExtraTurno(fn, fecha, fallback) {
+    try {
+        if (typeof fn !== 'function') return fallback;
+        return fn.call(barberHorario, fecha) || fallback;
+    } catch (err) {
+        console.warn('barberHorario extra:', err.message || err);
+        return fallback;
+    }
+}
+
 function horarioDe(nombre, fecha) {
     const base = db.horarioBarbero(nombre);
     if (!base) return null;
-    if (fecha && barberHorario.esSabadoISO(fecha)) {
-        return {
-            ...base,
-            horaInicio: barberHorario.aperturaSabado(fecha) || '11:00',
-            horaFin: barberHorario.cierreSabado(fecha) || '18:30'
-        };
-    }
-    if (fecha && barberHorario.esDomingoISO(fecha)) {
-        return {
-            ...base,
-            horaInicio: barberHorario.aperturaDomingo(fecha) || '11:00',
-            horaFin: barberHorario.cierreDomingo(fecha) || '15:00'
-        };
+    try {
+        if (fecha && typeof barberHorario.esSabadoISO === 'function' && barberHorario.esSabadoISO(fecha)) {
+            return {
+                ...base,
+                horaInicio: horaExtraTurno(barberHorario.aperturaSabado, fecha, '11:00'),
+                horaFin: horaExtraTurno(barberHorario.cierreSabado, fecha, '18:30')
+            };
+        }
+        if (fecha && typeof barberHorario.esDomingoISO === 'function' && barberHorario.esDomingoISO(fecha)) {
+            return {
+                ...base,
+                horaInicio: horaExtraTurno(barberHorario.aperturaDomingo, fecha, '11:00'),
+                horaFin: horaExtraTurno(barberHorario.cierreDomingo, fecha, '15:00')
+            };
+        }
+    } catch (err) {
+        console.warn('horarioDe:', err.message || err);
     }
     return base;
 }
@@ -425,12 +447,17 @@ function horaEnTurnoBarbero(nombre, fecha, hora, duracionMin = 20) {
 }
 
 function horasTurnoBarbero(nombre, fecha) {
-    const horario = horarioDe(nombre, fecha);
-    if (!horario || !barberoTrabajaDia(nombre, fecha)) return [];
-    const inicio = horaAMinutos(horario.horaInicio) / 60;
-    const fin = horaAMinutos(horario.horaFin) / 60;
-    if (!Number.isFinite(inicio) || !Number.isFinite(fin) || fin <= inicio) return [];
-    return bloquesCada20Minutos(inicio, fin);
+    try {
+        const horario = horarioDe(nombre, fecha);
+        if (!horario || !barberoTrabajaDia(nombre, fecha)) return [];
+        const inicio = horaAMinutos(horario.horaInicio) / 60;
+        const fin = horaAMinutos(horario.horaFin) / 60;
+        if (!Number.isFinite(inicio) || !Number.isFinite(fin) || fin <= inicio) return [];
+        return bloquesCada20Minutos(inicio, fin);
+    } catch (err) {
+        console.warn('horasTurnoBarbero:', err.message || err);
+        return [];
+    }
 }
 
 function pausaComidaDe(barbero) {
@@ -1084,48 +1111,52 @@ function slotsTablaBarberia(fecha) {
 
 function syncTablaDisponibilidad(fecha) {
     if (!esBarberia() || !fecha) return;
-    const horas = slotsTablaBarberia(fecha);
-    const citasDia = db.citasPorFecha(fecha);
-    for (const barbero of BARBEROS) {
-        for (const hora of horas) {
-            if (!horaEnTurnoBarbero(barbero.nombre, fecha, hora)) {
+    try {
+        const horas = slotsTablaBarberia(fecha);
+        const citasDia = db.citasPorFecha(fecha);
+        for (const barbero of BARBEROS) {
+            for (const hora of horas) {
+                if (!horaEnTurnoBarbero(barbero.nombre, fecha, hora)) {
+                    db.upsertDisponibilidad({
+                        barbero: barbero.nombre,
+                        dia: fecha,
+                        hora,
+                        estado: 'ocupado',
+                        folio: null
+                    });
+                    continue;
+                }
+                let estado = 'libre';
+                let folio = null;
+                const inicio = horaAMinutos(hora);
+                const fin = inicio + 20;
+                for (const cita of citasDia) {
+                    if (cita.barbero !== barbero.nombre) continue;
+                    const c0 = horaAMinutos(cita.hora);
+                    const c1 = c0 + duracionServicio(cita.servicio);
+                    if (inicio < c1 && fin > c0) {
+                        estado = cita.estado === ESTADO_CITAS.PENDIENTE ? 'pendiente' : 'ocupado';
+                        folio = cita.id;
+                        break;
+                    }
+                }
+                if (estado === 'libre' && barberoEnPausaComida(fecha, hora, barbero.nombre, 20)) {
+                    estado = 'ocupado';
+                }
+                if (estado === 'libre' && barberoOcupadoPorChance(fecha, hora, barbero.nombre, 20)) {
+                    estado = 'ocupado';
+                }
                 db.upsertDisponibilidad({
                     barbero: barbero.nombre,
                     dia: fecha,
                     hora,
-                    estado: 'ocupado',
-                    folio: null
+                    estado,
+                    folio
                 });
-                continue;
             }
-            let estado = 'libre';
-            let folio = null;
-            const inicio = horaAMinutos(hora);
-            const fin = inicio + 20;
-            for (const cita of citasDia) {
-                if (cita.barbero !== barbero.nombre) continue;
-                const c0 = horaAMinutos(cita.hora);
-                const c1 = c0 + duracionServicio(cita.servicio);
-                if (inicio < c1 && fin > c0) {
-                    estado = cita.estado === ESTADO_CITAS.PENDIENTE ? 'pendiente' : 'ocupado';
-                    folio = cita.id;
-                    break;
-                }
-            }
-            if (estado === 'libre' && barberoEnPausaComida(fecha, hora, barbero.nombre, 20)) {
-                estado = 'ocupado';
-            }
-            if (estado === 'libre' && barberoOcupadoPorChance(fecha, hora, barbero.nombre, 20)) {
-                estado = 'ocupado';
-            }
-            db.upsertDisponibilidad({
-                barbero: barbero.nombre,
-                dia: fecha,
-                hora,
-                estado,
-                folio
-            });
         }
+    } catch (err) {
+        console.warn('syncTablaDisponibilidad:', err.message || err);
     }
 }
 
@@ -1146,29 +1177,34 @@ function quiereDisponibilidad(t) {
 }
 
 function textoDisponibilidadAdmin(textoCmd) {
-    const resto = moduloBarberia().parsearDisponibilidad(textoCmd);
-    let fecha = fechaHoyISO();
-    const barbero = barberoPorTexto(resto);
-    let restoFecha = resto;
-    if (barbero) {
-        restoFecha = resto
-            .replace(new RegExp(`\\b(?:de\\s+)?${normalizarTexto(barbero.nombre)}\\b`, 'i'), '')
-            .trim();
+    try {
+        const resto = moduloBarberia().parsearDisponibilidad(textoCmd);
+        let fecha = fechaHoyISO();
+        const barbero = barberoPorTexto(resto);
+        let restoFecha = resto;
+        if (barbero) {
+            restoFecha = resto
+                .replace(new RegExp(`\\b(?:de\\s+)?${normalizarTexto(barbero.nombre)}\\b`, 'i'), '')
+                .trim();
+        }
+        if (restoFecha === 'manana' || restoFecha.includes('manana')) {
+            fecha = agregarDiasISO(fechaHoyISO(), 1);
+        } else if (restoFecha && restoFecha !== 'hoy') {
+            const p = parsearFechaFlexible(restoFecha);
+            if (p) fecha = p;
+        }
+        const { horas, celdas } = armarCeldasDisponibilidad(fecha);
+        return moduloBarberia().textoTablaDisponibilidad({
+            fecha,
+            etiqueta: fecha === fechaHoyISO() ? 'hoy' : formatearFecha(fecha),
+            barberos: barbero ? [barbero.nombre] : BARBEROS.map((b) => b.nombre),
+            horas,
+            celdas
+        });
+    } catch (err) {
+        console.warn('textoDisponibilidadAdmin:', err.message || err);
+        return 'No pude armar la disponibilidad. Intenta de nuevo en un momento.';
     }
-    if (restoFecha === 'manana' || restoFecha.includes('manana')) {
-        fecha = agregarDiasISO(fechaHoyISO(), 1);
-    } else if (restoFecha && restoFecha !== 'hoy') {
-        const p = parsearFechaFlexible(restoFecha);
-        if (p) fecha = p;
-    }
-    const { horas, celdas } = armarCeldasDisponibilidad(fecha);
-    return moduloBarberia().textoTablaDisponibilidad({
-        fecha,
-        etiqueta: fecha === fechaHoyISO() ? 'hoy' : formatearFecha(fecha),
-        barberos: barbero ? [barbero.nombre] : BARBEROS.map((b) => b.nombre),
-        horas,
-        celdas
-    });
 }
 
 function manejarConfirmarCitaEstilista(texto, from) {
@@ -2169,25 +2205,34 @@ function diasDisponiblesBarber(exceptId, servicio, barbero) {
     const hoy = fechaHoyISO();
     const out = [];
     for (let i = 0; i < 14; i += 1) {
-        const fecha = agregarDiasISO(hoy, i);
-        if (barbero && !barberoTrabajaDia(barbero, fecha)) continue;
-        if (!fechaPermitida(fecha)) continue;
-        const horas = horasLibres(fecha, exceptId, servicio, barbero);
-        if (!horas.length) continue;
-        let etiqueta = moduloBarberia().etiquetaDiaSemana(nombreDiaDesdeFecha(fecha));
-        if (i === 0) etiqueta = 'hoy';
-        else if (i === 1) etiqueta = 'mañana';
-        out.push({ fecha, etiqueta, horas });
+        try {
+            const fecha = agregarDiasISO(hoy, i);
+            if (barbero && !barberoTrabajaDia(barbero, fecha)) continue;
+            if (!fechaPermitida(fecha)) continue;
+            const horas = horasLibres(fecha, exceptId, servicio, barbero);
+            if (!horas.length) continue;
+            let etiqueta = moduloBarberia().etiquetaDiaSemana(nombreDiaDesdeFecha(fecha));
+            if (i === 0) etiqueta = 'hoy';
+            else if (i === 1) etiqueta = 'mañana';
+            out.push({ fecha, etiqueta, horas });
+        } catch (err) {
+            console.warn('diasDisponiblesBarber:', err.message || err);
+        }
     }
     return out;
 }
 
 function textoPideDiaBarber(sesion) {
-    const dias = diasDisponiblesBarber(
-        sesion.modo === 'reagendar' ? sesion.citaId : undefined,
-        sesion.datos?.servicio,
-        sesion.datos?.barbero
-    );
+    let dias = [];
+    try {
+        dias = diasDisponiblesBarber(
+            sesion.modo === 'reagendar' ? sesion.citaId : undefined,
+            sesion.datos?.servicio,
+            sesion.datos?.barbero
+        );
+    } catch (err) {
+        console.warn('textoPideDiaBarber:', err.message || err);
+    }
     if (!dias.length) {
         return 'No hay días con horarios libres en las próximas 2 semanas. Escribe *salir* para volver al menú.';
     }
@@ -2272,6 +2317,7 @@ function iniciarSalon(from, textoInicial, idsExtra) {
 }
 
 function horasLibres(fecha, exceptId, servicio, barbero) {
+    try {
     /* ajuste temp: filtra horarios pasados, anticipación mínima y chances activos. */
     if (!esBarberia()) {
         const ocupadas = new Set(
@@ -2292,11 +2338,16 @@ function horasLibres(fecha, exceptId, servicio, barbero) {
     const base = nombreBarbero
         ? horasTurnoBarbero(nombreBarbero, fecha)
         : horasDisponiblesEnFecha(fecha);
-    return base.filter((h) => {
+    const horas = Array.isArray(base) ? base : [];
+    return horas.filter((h) => {
         if (horaMuyPronto(fecha, h)) return false;
         if (nombreBarbero) return barberoDisponible(fecha, h, nombreBarbero, exceptId, duracion);
         return BARBEROS.some((b) => barberoDisponible(fecha, h, b.nombre, exceptId, duracion));
     });
+    } catch (err) {
+        console.warn('horasLibres:', err.message || err);
+        return [];
+    }
 }
 
 function textoMisCitas(from, idsExtra) {
@@ -3181,9 +3232,9 @@ function manejarHorarioSabadoAdmin(texto) {
     if (t === '11' || t.includes('11 am') || t.includes('abre 11')) {
         const r = barberHorario.fijarSabado('11');
         esperaHorarioSabado = false;
-        return `✅ Sábado habilitado desde las *11:00*.\nFecha: ${r.saturdayDate}`;
+        return `✅ Sábado habilitado desde las *11:00* hasta las *18:30*.\nFecha: ${r.saturdayDate}`;
     }
-    return 'Responde *11* para habilitar el sábado de 11:00 a 18:00.';
+    return 'Responde *11* para habilitar el sábado de 11:00 a 18:30.';
 }
 
 function folioEnTexto(t) {

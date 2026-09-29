@@ -4,12 +4,32 @@ const { fechaHoyISO } = require('../indextime');
 
 const FILE = path.join(__dirname, '..', 'data', 'barber_horario.json');
 
+const APERTURA_SABADO = '11:00';
+const CIERRE_SABADO = '18:30';
+const APERTURA_DOMINGO = '11:00';
+const CIERRE_DOMINGO = '15:00';
+
 function leer() {
     try {
         return JSON.parse(fs.readFileSync(FILE, 'utf8'));
     } catch {
-        return { saturdayDate: '', saturdayOpenHour: '', lastAskedDate: '' };
+        return {
+            saturdayDate: '',
+            saturdayOpenHour: '',
+            saturdayCloseHour: '',
+            lastAskedDate: ''
+        };
     }
+}
+
+function aHHMM(valor, fallback) {
+    const s = String(valor || '').trim();
+    if (/^\d{1,2}:\d{2}$/.test(s)) {
+        const [hh, mm] = s.split(':');
+        return `${String(hh).padStart(2, '0')}:${mm}`;
+    }
+    if (/^\d{1,2}$/.test(s)) return `${s.padStart(2, '0')}:00`;
+    return fallback;
 }
 
 function guardar(data) {
@@ -85,18 +105,31 @@ function fijarSabado(hora) {
     return snapshot();
 }
 
-function aperturaSabado(fecha) {
+function sabadoConfigurado(fecha) {
     const data = leer();
-    if (!fecha || !esSabadoISO(fecha)) return '';
-    if (data.saturdayDate !== fecha) return '';
-    if (!data.saturdaycloseHour) return '18:30';
-    return data.saturdayOpenHour === '11' ?
-        `${data.saturdayOpenHour}:00` :
-        '';
+    if (!fecha || !esSabadoISO(fecha)) return null;
+    if (data.saturdayDate && data.saturdayDate !== fecha) return null;
+    return data;
+}
+
+function aperturaSabado(fecha) {
+    const data = sabadoConfigurado(fecha);
+    if (!data) return '';
+    return aHHMM(data.saturdayOpenHour, APERTURA_SABADO);
+}
+
+function cierreSabado(fecha) {
+    const data = sabadoConfigurado(fecha);
+    if (!data) return '';
+    return aHHMM(data.saturdayCloseHour || data.saturdaycloseHour, CIERRE_SABADO);
 }
 
 function aperturaDomingo(fecha) {
-    return fecha && esDomingoISO(fecha) ? '11:00' : '';
+    return fecha && esDomingoISO(fecha) ? APERTURA_DOMINGO : '';
+}
+
+function cierreDomingo(fecha) {
+    return fecha && esDomingoISO(fecha) ? CIERRE_DOMINGO : '';
 }
 
 module.exports = {
@@ -105,7 +138,9 @@ module.exports = {
     marcarPregunta,
     fijarSabado,
     aperturaSabado,
+    cierreSabado,
     aperturaDomingo,
+    cierreDomingo,
     esSabadoISO,
     esDomingoISO,
     esViernesISO
