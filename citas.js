@@ -2179,7 +2179,7 @@ function textoServiciosBarber() {
     return (
         '💈 *Barbería*\n\n' +
         moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
-        '\n\nElige un servicio para preguntarte si quieres agendar.'
+        '\n\nElige un servicio.'
     );
 }
 
@@ -2196,6 +2196,7 @@ function textoPreguntaAgendar(servicio) {
         `✨ Servicio: *${servicio}* ✨\n\n` +
         extraPremium +
         '📅 ¿Quieres agendar?\n' +
+        'Para agendar es de manera individual.\n' +
         'Escribe *1* / *SI* o *2* / *NO*.\n' +
         '⏳ Tienes *3 minutos*.'
     );
@@ -2641,7 +2642,8 @@ function manejar(from, textoOriginal, idsExtra) {
     if (sesion.paso === 'servicio_barber') {
         const servicio = resolverServicioBarberSesion(textoOriginal);
         if (!servicio) {
-            return 'Elige 1 a 6: corte, barba y corte, barba, servicio premium, tinte de barba o corte + barba y tinte.';
+            return 'Elige 1 a 6: corte, barba y corte, barba, servicio premium, tinte de barba o corte + barba y tinte.'/n/se agenda de manera indivudual;
+    
         }
         sesion.datos.servicio = servicio;
         sesion.paso = 'quiere_agendar';
