@@ -5,16 +5,43 @@
 const menusBot = require('../menus_bot');
 
 
+const SERVICIOS_BARBER_POR_NUMERO = Object.freeze({
+    '1': 'Barba y corte',
+    '2': 'Barba',
+    '3': 'Corte',
+    '4': 'Servicio premium',
+    '5': 'Tinte de barba',
+    '6': 'Corte + barba y tinte'
+});
+
+function parsearServicioBarberNumero(texto) {
+    const n = opcionMenuNumero(texto);
+    return n && SERVICIOS_BARBER_POR_NUMERO[n] ? SERVICIOS_BARBER_POR_NUMERO[n] : null;
+}
+
+function textoListaServiciosBarber({ incluirAdmin, duraciones } = {}) {
+    const items = [
+        { n: '1', nombre: 'Barba y corte', min: 40 },
+        { n: '2', nombre: 'Barba', min: 20 },
+        { n: '3', nombre: 'Corte', min: 20 },
+        { n: '4', nombre: 'Servicio premium', min: 80 },
+        { n: '5', nombre: 'Tinte de barba', min: 40 }
+    ];
+    if (incluirAdmin) items.push({ n: '6', nombre: 'Corte + barba y tinte', min: 40 });
+    return items
+        .map((s) => (duraciones ? `${s.n}. ${s.nombre} — *${s.min} min*` : `${s.n}. ${s.nombre}`))
+        .join('\n');
+}
+
 function comandosBarberos() {
     return (
         '📋 *Comandos Barbería*\n\n' +
         '*Cliente*\n' +
         '• *hola* / *menú*\n' +
         '• *1* / *barbería* — elige servicio y te pregunta si agendar (*SI* / *NO*)\n' +
-        '   3️⃣ Corte (20)\n' +
-        '   2️⃣ Barba (20)\n' +
         '   1️⃣ Barba y corte (40)\n' +
-        '      corte + barba + tinte\n' +
+        '   2️⃣ Barba (20)\n' +
+        '   3️⃣ Corte (20)\n' +
         '   4️⃣ Servicio premium (80)\n' +
         '   5️⃣ Tinte de barba (40)\n\n' +
         '• *3* / *horario*\n' +
@@ -567,12 +594,8 @@ function mensajeEstadoHorarioActual() {
 function textoSubmenuBarberia() {
     return (
         '💈 *Barbería*\n\n' +
-        '1. Barba y corte\n' +
-        '2.🧔  Barba\n' +
-        '3. ✂️Corte\n' +
-        '4.💈 Servicio premium✨\n' +
-        '5.🎨 Tinte de barba\n\n' +
-        'Elige un servicio para preguntarte si quieres agendar.'
+        textoListaServiciosBarber() +
+        '\n\nElige un servicio para preguntarte si quieres agendar.'
     );
 }
 
@@ -703,6 +726,9 @@ module.exports = {
     textoMenuSalon,
     textoMenuColometria,
     textoSubmenuBarberia,
+    SERVICIOS_BARBER_POR_NUMERO,
+    parsearServicioBarberNumero,
+    textoListaServiciosBarber,
     esIntentoBarberia,
     parsearDiaSemana,
     etiquetaDiaSemana,
