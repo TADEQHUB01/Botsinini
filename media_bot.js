@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const MEDIA_ROOT = path.join(__dirname, 'media');
-const NOMBRES = ['baber', 'bienvenida', 'menu', 'portada'];
+const NOMBRES = ['baberactualizada', 'baber', 'bienvenida', 'menu', 'portada'];
 const EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 
 function botId() {

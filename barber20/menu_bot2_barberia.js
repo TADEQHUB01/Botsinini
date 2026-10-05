@@ -4,7 +4,7 @@ module.exports = function perfilBarberia() {
     const stock = {
         '1': {
             nombre: 'Barbería',
-            descripcion: 'Corte, barba, barba y corte, tinte de barba, servicio premium',
+            descripcion: 'Corte, barba, barba y corte, servicio premium, tinte de barba',
             keys: ['barberia', 'barbería', 'barba', 'corte', 'cabello', 'barber', 'premium']
         },
         '2': {
@@ -17,7 +17,7 @@ module.exports = function perfilBarberia() {
     return {
         id: 'barberia',
         marca,
-        resumen: 'Barbería agenda cita. Salón: alguien se pone en contacto.',
+        resumen: 'Barbería agenda cita. Salón: Luis Gillen se pondrá en contacto.',
         eco: ['chatbot de barberia', 'chatbot de la barberia', 'barber bot2'],
         preguntaMarca: ['que es la barberia', 'que ofrecen', 'quienes son', 'de que se trata'],
         ctaProducto: 'Elige *1* barbería o *2* salón.',
@@ -26,7 +26,7 @@ module.exports = function perfilBarberia() {
             { n: '1', nombre: 'Barbería', keys: ['corte', 'barba y corte', 'barba'] },
             { n: '2', nombre: 'Salón', keys: ['salón', 'salon', 'diseño de color', 'corte de dama'] }
         ],
-        pideServicio: 'Barbería agenda hora. Salón: alguien se pondrá en contacto.',
+        pideServicio: 'Barbería agenda hora. Salón: Luis Gillen se pondrá en contacto con usted.',
         menu: '💈✨ Hola, un Gusto soy el chatbot de la barbería. ¿En qué puedo ayudarte?\n\n' +
             'Escribe el número o la palabra:\n' +
             '1️⃣ 💈 Barbería\n' +
@@ -47,14 +47,15 @@ module.exports = function perfilBarberia() {
             descripcion: '💈 Barberia 2.0 Cerro de tapalpa.\n\n' +
                 'Dos áreas:\n' +
                 '• 💈 Barbería — agenda hora (ya queda, nadie confirma)\n' +
-                '• ✂️ Salón — alguien se pondrá en contacto\n\n' +
+                '• ✂️ Salón — *Luis Gillen* se pondrá en contacto con usted\n\n' +
                 'Escribe *1* o *2*.',
             servicios: '💈 Servicios:\n\n' +
                 textoDeStock(stock) +
-                '\n\n*Barbería*: elige servicio y agenda.\n*Salón*: alguien se pondrá en contacto.',
+                '\n\n*Barbería*: elige servicio y agenda.\n*Salón*: *Luis Gillen* se pondrá en contacto con usted.',
             cotizacion: '🪑 ¿Quieres agendar?\n\n' +
                 'Entra a *barbería*, elige el servicio y responde *SI* o *NO*.',
-            horario: '💈 Horario: *11:00 a 20:00* (hora de México).\n' +
+            horario: '💈 Horario: *11:00 a 20:00* de lunes a viernes. Última cita: *20:00*.\n' +
+                'Domingo: última cita *15:00* (a las 14:59 o 15:00 todavía se puede agendar).\n' +
                 'Alex Lunes a domingo *. Ricardo descansa *martes*. Hugo descnasa los miercoles.',
             asesor: 'Si requieres ayuda, dime con quién quieres hablar:\n' +
                 '*Hugo*, *Ricardo* o *Alex*.',
@@ -63,3 +64,5 @@ module.exports = function perfilBarberia() {
         }
     };
 };
+
+

@@ -2122,6 +2122,15 @@ function encolarResponder(msg) {
 async function responder(msg) {
     if (yaRespondido(msg)) return;
 
+    if (!msg.fromMe && menusBot.esBarberia() && esChatPrivado(msg)) {
+        const idsChat = idsDeEsteChat(msg);
+        const lidChat = [...idsChat].find((x) => String(x).endsWith('@lid'));
+        const telChat = [...idsChat].find((x) => String(x).endsWith('@c.us'));
+        if (lidChat && telChat) {
+            require('./barber20/logins_barberos').recordarLid(lidChat, telChat);
+        }
+    }
+
     let texto = normalizar(msg.body);
     if (!texto && !(menusBot.esTaller() && !msg.fromMe && esMediaCliente(msg))) return;
 

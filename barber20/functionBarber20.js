@@ -6,9 +6,9 @@ const menusBot = require('../menus_bot');
 
 
 const SERVICIOS_BARBER_POR_NUMERO = Object.freeze({
-    '1': 'Barba y corte',
+    '1': 'Corte',
     '2': 'Barba',
-    '3': 'Corte',
+    '3': 'Barba y corte',
     '4': 'Servicio premium',
     '5': 'Tinte de barba',
     '6': 'Corte + barba y tinte'
@@ -21,9 +21,9 @@ function parsearServicioBarberNumero(texto) {
 
 function textoListaServiciosBarber({ incluirAdmin, duraciones } = {}) {
     const items = [
-        { n: '1', nombre: 'Barba y corte', min: 40 },
+        { n: '1', nombre: 'Corte', min: 20 },
         { n: '2', nombre: 'Barba', min: 20 },
-        { n: '3', nombre: 'Corte', min: 20 },
+        { n: '3', nombre: 'Barba y corte', min: 40 },
         { n: '4', nombre: 'Servicio premium', min: 80 },
         { n: '5', nombre: 'Tinte de barba', min: 40 }
     ];
@@ -39,9 +39,9 @@ function comandosBarberos() {
         '*Cliente*\n' +
         '• *hola* / *menú*\n' +
         '• *1* / *barbería* — elige servicio y te pregunta si agendar (*SI* / *NO*)\n' +
-        '   1️⃣ Barba y corte (40)\n' +
+        '   1️⃣ Corte (20)\n' +
         '   2️⃣ Barba (20)\n' +
-        '   3️⃣ Corte (20)\n' +
+        '   3️⃣ Barba y corte (40)\n' +
         '   4️⃣ Servicio premium (80)\n' +
         '   5️⃣ Tinte de barba (40)\n\n' +
         '• *3* / *horario*\n' +
@@ -59,7 +59,7 @@ function comandosBarberos() {
         '• Hugo descansa miercoles\n' +
         '• Alex descansa *martes*\n' +
         '• Ricardo descansa *miércoles*\n' +
-        '• Horario: 11:00 – 20:00\n\n' +
+        '• Horario: lunes a viernes 11:00–20:00 (última cita 20:00). Domingo última cita 15:00\n\n' +
         '❌ Aquí no hay *reagendar*.'
     );
 }
@@ -446,7 +446,7 @@ function textoPideDiaSalon(nombre, servicio) {
         '6. Sábado\n' +
         '7. Domingo\n\n' +
         'Escribe el día o el número.\n' +
-        'Un estilista te contactará para los detalles.'
+        '*Luis Gillen* se pondrá en contacto con usted para los detalles.'
     );
 }
 
@@ -518,21 +518,31 @@ function textoInicioSalon() {
     return textoMenuSalon();
 }
 
+function textoPideNombreSalon() {
+    return 'Para que *Luis Gillen* pueda contactarle, escriba su *nombre*.';
+}
+
+function textoPideTelSalon(nombre) {
+    const saludo = nombre ? `Gracias, *${nombre}*.\n\n` : '';
+    return `${saludo}Escriba su *teléfono* a 10 dígitos.\nEjemplo: 3312345678`;
+}
+
 function textoOkSalon(servicio) {
     return (
-        'Listo. Alguien se pondrá en contacto contigo.\n\n' +
+        'Listo. *Luis Gillen* se pondrá en contacto con usted.\n\n' +
         (servicio && servicio !== 'Salón' ? `Servicio: *${servicio}*\n\n` : '') +
         'No se agenda hora por aquí.'
     );
 }
 
-function textoAvisoSalonAdmin({ nombre, telefono, servicio }) {
+function textoAvisoSalonAdmin({ nombre, telefono, telefonoContacto, servicio }) {
     return (
         `📩 *Salón — contactar*\n\n` +
         `Cliente: *${nombre || '—'}*\n` +
+        `Teléfono: *${telefonoContacto || '—'}*\n` +
         `WhatsApp: ${telefono}\n` +
         (servicio ? `Servicio: *${servicio}*\n` : '') +
-        `\nAlguien debe ponerse en contacto. No se agendó hora.`
+        `\nLuis Gillen debe ponerse en contacto. No se agendó hora.`
     );
 }
 
@@ -576,17 +586,19 @@ function mensajeEstadoHorarioActual() {
     const horaTxt = `${String(hora).padStart(2, '0')}:${String(minuto).padStart(2, '0')}`;
     const minutos = hora * 60 + minuto;
     const apertura = 11 * 60;
-    const cierre = 20 * 60;
+    const dia = String(parts.weekday || '').toLowerCase();
+    const cierre = dia.startsWith('sun') ? 15 * 60 : dia.startsWith('sat') ? 18 * 60 + 30 : 20 * 60;
+    const cierreTxt = dia.startsWith('sun') ? '15:00' : dia.startsWith('sat') ? '18:30' : '20:00';
     const restante = cierre - minutos;
 
-    if (minutos < apertura || minutos >= cierre) {
-        return `💈 Ahora mismo estamos fuera de horario (11:00 a 20:00, México). Hora actual: ${horaTxt}.`;
+    if (minutos < apertura || minutos > cierre) {
+        return `💈 Ahora mismo estamos fuera de horario. Última cita: lunes a viernes 20:00, domingo 15:00. Hora actual: ${horaTxt}.`;
     }
     if (restante <= 30 && restante >= 15) {
-        return `💈 Estamos por cerrar: quedan ${restante} minutos de atención (cerramos a las 20:00). Hora actual: ${horaTxt}.`;
+        return `💈 Estamos por cerrar: quedan ${restante} minutos. La última cita es a las ${cierreTxt}. Hora actual: ${horaTxt}.`;
     }
     if (restante < 15) {
-        return `💈 Estamos a punto de cerrar: quedan ${restante} minutos (cerramos a las 20:00). Hora actual: ${horaTxt}.`;
+        return `💈 Aún se puede agendar la última cita de las ${cierreTxt}. Hora actual: ${horaTxt}.`;
     }
     return `💈 Aún estamos en horario de atención. Hora actual: ${horaTxt} (México).`;
 }
@@ -595,7 +607,7 @@ function textoSubmenuBarberia() {
     return (
         '💈 *Barbería*\n\n' +
         textoListaServiciosBarber() +
-        '\n\nElige un servicio para preguntarte si quieres agendar.'
+        '\n\n*Elige un solo servicio.*'
     );
 }
 
@@ -734,6 +746,8 @@ module.exports = {
     etiquetaDiaSemana,
     textoInicioSalon,
     textoPideDiaSalon,
+    textoPideNombreSalon,
+    textoPideTelSalon,
     textoOkSalon,
     textoAvisoSalonAdmin,
     mensajeSinReagendar:

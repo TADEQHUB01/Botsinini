@@ -123,6 +123,7 @@ function logout(from, idsExtra) {
 function sesionDe(from) {
     const key = claveChat(from);
     if (sesiones.has(key)) return sesiones.get(key);
+    if (key.includes('@lid')) return null;
     const diez = key.replace(/\D/g, '').slice(-10);
     if (diez.length === 10) {
         if (sesiones.has(diez)) return sesiones.get(diez);
