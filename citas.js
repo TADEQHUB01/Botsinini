@@ -56,6 +56,17 @@ const BARBEROS = Object.freeze([
 ]);
 const BARBEROS_CHANCE = Object.freeze(BARBEROS.filter((barbero) => barbero.servicios.includes('Barbería')));
 
+/** Temporal: Ricardo no toma citas. Comentar el return y descomentar `return false` para reactivar. */
+function barberoCitasPausado(nombre) {
+    // return false;
+    return normalizarTexto(nombre) === 'ricardo';
+}
+
+function mensajeBarberoCitasPausado(nombre) {
+    if (!barberoCitasPausado(nombre)) return null;
+    return 'Ricardo actualmente no está disponible para citas.\nElige a *Hugo* o *Alex*.';
+}
+
 function getDayBarbero(fecha) {
     return diaSemanaISO(fecha || fechaHoyISO());
 }
@@ -86,7 +97,12 @@ function textoNoDisponibleBarbero(nombre, fecha) {
 
 function textoOpcionesBarberos(fecha) {
     const disponibles = barberosDisponiblesDia(fecha);
-    return disponibles.map((b, i) => `${i + 1}. ${b.nombre}`).join('\n');
+    return disponibles
+        .map((b, i) => {
+            const extra = barberoCitasPausado(b.nombre) ? ' (No disponible)' : '';
+            return `${i + 1}. ${b.nombre}${extra}`;
+        })
+        .join('\n');
 }
 //dias de descanso de los barberos
 const COMENTARIO_BARBERO = Object.freeze({
@@ -103,7 +119,10 @@ function textoOpcionesBarberosCita(lista) {
     return lista
         .map((b, i) => {
             const nota = comentarioBarbero(b.nombre);
-            return nota ? `${i + 1}. ${b.nombre} — *${nota}*` : `${i + 1}. ${b.nombre}`;
+            const extra = barberoCitasPausado(b.nombre) ? ' (No disponible)' : '';
+            return nota
+                ? `${i + 1}. ${b.nombre}${extra} — *${nota}*`
+                : `${i + 1}. ${b.nombre}${extra}`;
         })
         .join('\n');
 }
@@ -1606,6 +1625,10 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         const opciones = barberosDisponiblesDia(sesion.datos.fecha, sesion.datos.servicio);
         const elegidoPorNumero = opciones[Number(t) - 1] || null;
         const elegido = elegidoPorNumero || barberoPorTexto(textoOriginal);
+        if (elegido) {
+            const pausado = mensajeBarberoCitasPausado(elegido.nombre);
+            if (pausado) return pausado;
+        }
         if (!elegido || !opciones.some((b) => b.nombre === elegido.nombre)) {
             const no_disponible = elegido ? textoNoDisponibleBarbero(elegido.nombre, sesion.datos.fecha) : '';
             if (no_disponible) return no_disponible;
@@ -2316,6 +2339,7 @@ function textoPideDiaBarber(sesion) {
 function asignarBarberoLibre(sesion) {
     const duracion = duracionServicio(sesion.datos.servicio);
     const disponibles = barberosPorServicio(sesion.datos.servicio).filter((b) =>
+        !barberoCitasPausado(b.nombre) &&
         barberoDisponible(
             sesion.datos.fecha,
             sesion.datos.hora,
@@ -2976,6 +3000,7 @@ function manejar(from, textoOriginal, idsExtra) {
         if (esBarberia()) {
             const duracionMin = duracionServicio(sesion.datos.servicio);
             const disponibles = barberosPorServicio(sesion.datos.servicio).filter((b) =>
+                !barberoCitasPausado(b.nombre) &&
                 barberoDisponible(sesion.datos.fecha, sesion.datos.hora, b.nombre, sesion.citaId, duracionMin)
             );
             if (!disponibles.length) {
@@ -2996,6 +3021,10 @@ function manejar(from, textoOriginal, idsExtra) {
         const opciones = barberosDisponiblesDia(sesion.datos.fecha, sesion.datos.servicio);
         const elegidoPorNumero = opciones[Number(t) - 1] || null;
         const elegido = elegidoPorNumero || barberoPorTexto(textoOriginal);
+        if (elegido) {
+            const pausado = mensajeBarberoCitasPausado(elegido.nombre);
+            if (pausado) return pausado;
+        }
         if (!elegido || !opciones.some((b) => b.nombre === elegido.nombre)) {
             const no_disponible = elegido ? textoNoDisponibleBarbero(elegido.nombre, sesion.datos.fecha) : '';
             if (no_disponible) return no_disponible;

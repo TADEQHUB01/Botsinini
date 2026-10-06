@@ -198,8 +198,13 @@ function destinosAvisoCita(cita) {
         const diezAjustech = diezDigitos(NUMERO_ADMIN);
         const diez = diezDigitos(telefonoBarbero(cita?.barbero));
         if (diez.length === 10 && diez !== diezAjustech) {
-            add(`521${diez}@c.us`);
-            add(`52${diez}@c.us`);
+            // Hugo y Ricardo: avisos desactivados. Descomentar add y quitar el if para reactivar.
+            // add(`521${diez}@c.us`);
+            // add(`52${diez}@c.us`);
+            if (diez !== '3223487678' && diez !== '6442367197') {
+                add(`521${diez}@c.us`);
+                add(`52${diez}@c.us`);
+            }
         }
         return dests;
     }

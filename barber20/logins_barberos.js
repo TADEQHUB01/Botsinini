@@ -10,8 +10,10 @@ const ESTILISTAS = Object.freeze([
 
 const LIDS_PATH = path.join(__dirname, 'lids_barberos.json');
 const LIDS_SEMILLA = {
-    '249658513301543': '3223487678',
-    '178117326930102': '6442367197',
+    // Hugo
+    // '249658513301543': '3223487678',
+    // Ricardo
+    // '178117326930102': '6442367197',
     '232357764325432': '3314731921'
 };
 
