@@ -56,10 +56,8 @@ const BARBEROS = Object.freeze([
 ]);
 const BARBEROS_CHANCE = Object.freeze(BARBEROS.filter((barbero) => barbero.servicios.includes('Barbería')));
 
-/** Temporal: Ricardo no toma citas. Comentar el return y descomentar `return false` para reactivar. */
-function barberoCitasPausado(nombre) {
-    // return false;
-    return normalizarTexto(nombre) === 'ricardo';
+function barberoCitasPausado() {
+    return false;
 }
 
 function mensajeBarberoCitasPausado(nombre) {
@@ -75,7 +73,7 @@ function barberoDescansaDia(nombre, fecha) {
     const dia = getDayBarbero(fecha);
     const quien = normalizarTexto(nombre);
     if (quien === 'hugo' && dia === 3) return true;
-    if (quien === 'ricardo' && dia === 2) return true;
+    if (quien === 'ricardo' && dia === 3) return true;
     return false;
 }
 
@@ -107,7 +105,7 @@ function textoOpcionesBarberos(fecha) {
 //dias de descanso de los barberos
 const COMENTARIO_BARBERO = Object.freeze({
     hugo: 'descansa miércoles',
-    ricardo: 'descansa martes',
+    ricardo: 'descansa miércoles',
     alex: 'lunes a domingo'
 });
 
@@ -145,7 +143,7 @@ function textoPideBarbero(fecha) {
 }
 
 function textoDescansoBarberos() {
-    return 'Alex lunes a domingo. Ricardo descansa martes. Hugo descansa miércoles.';
+    return 'Alex lunes a domingo. Ricardo descansa miércoles. Hugo descansa miércoles.';
 }
 /**
  * Flujo manual de chance: el barbero registra el servicio ocupado y se bloquea su duración.

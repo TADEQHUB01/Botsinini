@@ -139,7 +139,7 @@ const HORARIOS_BARBEROS_SEED = Object.freeze([
     {
         id: 2,
         nombre: 'Ricardo',
-        dias: 'Lunes,Miércoles,Jueves,Viernes,Sábado,Domingo',
+        dias: 'Lunes,Martes,Jueves,Viernes,Sábado,Domingo',
         horaInicio: '11:00',
         horaFin: '20:00',
         telefono: '6442367197'

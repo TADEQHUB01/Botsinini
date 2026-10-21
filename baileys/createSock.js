@@ -12,7 +12,7 @@ const {
     default: makeWASocket,
     useMultiFileAuthState,
     DisconnectReason,
-    fetchLatestWaWebVersion,
+    fetchLatestBaileysVersion,
     Browsers
 } = baileys;
 
@@ -62,11 +62,13 @@ async function createSock(opts = {}) {
     const { state, saveCreds } = await useMultiFileAuthState(dir);
     let version;
     try {
-        const latest = await fetchLatestWaWebVersion();
-        version = latest.version;
-        console.log(`[baileys][${id}] WhatsApp Web ${version ? version.join('.') : 'default'}`);
+        const latest = await fetchLatestBaileysVersion();
+        version = latest.isLatest ? latest.version : undefined;
+        console.log(
+            `[baileys][${id}] Versión ${version ? version.join('.') : 'incluida en Baileys'}`
+        );
     } catch (err) {
-        console.warn(`[baileys][${id}] No se pudo leer la versión de WhatsApp Web:`, err.message);
+        console.warn(`[baileys][${id}] No se pudo leer la versión de Baileys:`, err.message);
         version = undefined;
     }
 
@@ -75,7 +77,7 @@ async function createSock(opts = {}) {
         version,
         auth: state,
         logger: opts.logger || pino({ level: 'silent' }),
-        browser: registrado ? Browsers.macOS('Chrome') : ['Ubuntu', 'Chrome', '20.0.04'],
+        browser: registrado ? Browsers.macOS('Chrome') : Browsers.ubuntu('Chrome'),
         syncFullHistory: false,
         markOnlineOnConnect: false,
         qrTimeout: 600000
@@ -92,8 +94,14 @@ async function createSock(opts = {}) {
         if (typeof sock.requestPairingCode !== 'function' || !telefono) return;
         pairingPedido = true;
         try {
-            console.log(`[baileys][${id}] WhatsApp listo. Pidiendo código para ${telefono} (una sola vez)...`);
-            const codigo = await sock.requestPairingCode(telefono);
+            const previo = String(sock.authState?.creds?.pairingCode || '').replace(/[^A-Za-z0-9]/g, '');
+            const mismo = previo.length === 8 ? previo : undefined;
+            console.log(
+                mismo
+                    ? `[baileys][${id}] Socket reabierto. Mismo código para ${telefono}.`
+                    : `[baileys][${id}] WhatsApp listo. Pidiendo código para ${telefono} (una sola vez)...`
+            );
+            const codigo = await sock.requestPairingCode(telefono, mismo);
             mostrarInstruccionesPairing(codigo, telefono, id);
             if (typeof opts.onPairingCode === 'function') {
                 await opts.onPairingCode(codigo);
@@ -152,11 +160,10 @@ async function createSock(opts = {}) {
                 /* ignore */
             }
             if (typeof opts.onClose === 'function') await opts.onClose(update);
-            const sinVincular = !sock.authState?.creds?.registered;
-            if (!restartRequired && (loggedOut || (sinVincular && (code === 408 || code === 401 || code === 428)))) {
+            if (loggedOut) {
                 borrarAuth(id, { force: true });
             }
-            if (opts.autoReconnect !== false) {
+            if (opts.autoReconnect !== false && !loggedOut) {
                 const delay = loggedOut ? 2000 : conflicto ? 8000 : 1500;
                 if (reconnectAt.has(id)) clearTimeout(reconnectAt.get(id));
                 reconnectAt.set(
