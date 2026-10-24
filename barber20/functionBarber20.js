@@ -56,9 +56,8 @@ function comandosBarberos() {
         '• *11* pausa comida  ·  *12* fin comida  ·  *13* resumen  ·  *14* logout\n' +
         '• El barbero *no confirma*: el cliente agenda y ya quedó\n\n' +
         '🕒 *Turnos*\n' +
-        '• Hugo descansa miercoles\n' +
-        '• Alex descansa *martes*\n' +
-        '• Ricardo descansa *miércoles*\n' +
+        '• Hugo descansa *miércoles*\n' +
+        '• Ricardo descansa *martes*\n' +
         '• Horario: lunes a viernes 11:00–20:00 (última cita 20:00). Domingo última cita 15:00\n\n' +
         '❌ Aquí no hay *reagendar*.'
     );
@@ -625,7 +624,7 @@ function elegirRespuesta(texto, ctx) {
             return textoSubmenuBarberia();
         case '3':
             console.log('switch -> barberia horario');
-            return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Alex trabaja todos los días. Ricardo descansa miércoles. Hugo descansa miércoles.');
+            return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Ricardo descansa martes. Hugo descansa miércoles.');
         default:
             break;
     }
@@ -640,7 +639,7 @@ function elegirRespuesta(texto, ctx) {
     }
     if (t.includes('horario') || t.includes('cuando abren') || t.includes('a que hora')) {
         console.log('if -> barberia horario');
-        return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Alex trabaja todos los días. Ricardo descansa miércoles. Hugo descansa miércoles.');
+        return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Ricardo descansa martes. Hugo descansa miércoles.');
     }
     if (t.includes('contacto') || t.includes('asesor')) {
         console.log('if -> barberia contacto');

@@ -56,7 +56,7 @@ module.exports = function perfilBarberia() {
                 'Entra a *barbería*, elige el servicio y responde *SI* o *NO*.',
             horario: '💈 Horario: *11:00 a 20:00* de lunes a viernes. Última cita: *20:00*.\n' +
                 'Domingo: última cita *15:00* (a las 14:59 o 15:00 todavía se puede agendar).\n' +
-                'Alex Lunes a domingo. Ricardo descansa *miércoles*. Hugo descansa *miércoles*.',
+                'Ricardo descansa *martes*. Hugo descansa *miércoles*.',
             asesor: 'Si requieres ayuda, dime con quién quieres hablar:\n' +
                 '*Hugo*, *Ricardo* o *Alex*.',
             contacto: 'Si requieres ayuda, escribe el nombre de quien buscas:\n' +
