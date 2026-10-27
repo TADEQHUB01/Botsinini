@@ -1858,7 +1858,6 @@ function respuestaEstilistaBot2(from, texto, textoOriginal, opts = {}) {
     if (citas.quiereDisponibilidad(texto) && login.sesionDe(from)) {
         return citas.textoDisponibilidadAdmin(texto);
     }
-    if (ses) return login.textoMenuEstilista(ses);
     return null;
 }
 
@@ -2123,6 +2122,15 @@ function encolarResponder(msg) {
 async function responder(msg) {
     if (yaRespondido(msg)) return;
 
+    if (!msg.fromMe && menusBot.esBarberia() && esChatPrivado(msg)) {
+        const idsChat = idsDeEsteChat(msg);
+        const lidChat = [...idsChat].find((x) => String(x).endsWith('@lid'));
+        const telChat = [...idsChat].find((x) => String(x).endsWith('@c.us'));
+        if (lidChat && telChat) {
+            require('./barber20/logins_barberos').recordarLid(lidChat, telChat);
+        }
+    }
+
     let texto = normalizar(msg.body);
     if (!texto && !(menusBot.esTaller() && !msg.fromMe && esMediaCliente(msg))) return;
 
@@ -2139,6 +2147,45 @@ async function responder(msg) {
             return;
         }
         notificaciones.registrarIdAdmin(msg.from);
+
+        const destinosClienteFromMe = esChatConmigoMismo(msg)
+            ? new Set()
+            : destinosSoloEsteChat(msg, await idsDeEsteMensaje(msg));
+
+        if (esComandoPausar(texto) || esComandoReanudar(texto)) {
+            respondidos.add(id);
+            if (esChatConmigoMismo(msg)) {
+                console.log('hola que tal: chat propio, no se pausa ni se abre ticket');
+                return;
+            }
+            const destinos = destinosClienteFromMe.size
+                ? destinosClienteFromMe
+                : destinosClienteReales(await idsDeEsteMensaje(msg));
+            if (!destinos.size) {
+                console.log(
+                    `hola que tal: no es este chat (from=${msg.from} to=${msg.to} remote=${msg.id?.remote})`
+                );
+                return;
+            }
+            if (esComandoReanudar(texto)) {
+                await pausarChatsEnriquecidos(destinos, 'cerrar ticket (espera confirm)');
+                await pedirConfirmacionCierreTicket(destinos);
+                return;
+            }
+            await pausarYAvisarAdmin(destinos, 'hola que tal');
+            await new Promise((r) => setTimeout(r, 400));
+            await pausarChatsEnriquecidos(destinos, 'hola que tal (lock)');
+            console.log(`Pausa SOLO este chat (hola que tal): ${[...destinos].join(',')}`);
+            return;
+        }
+
+        if (destinosClienteFromMe.size) {
+            await pausarChatsEnriquecidos(destinosClienteFromMe, 'admin escribe (lock)');
+            console.log(
+                `Admin en chat → bot silenciado: ${[...destinosClienteFromMe].join(',')}`
+            );
+            return;
+        }
 
         if (CLIENT_ID === 'bot1' && checkbots.debeInterceptar(texto)) {
             console.log('Admin principal: dar altas (fromMe)', texto);
@@ -2239,31 +2286,6 @@ async function responder(msg) {
         }
 
         if (await responderComandosLinea(msg, texto)) return;
-
-        if (esComandoPausar(texto) || esComandoReanudar(texto)) {
-            respondidos.add(id);
-            if (esChatConmigoMismo(msg)) {
-                console.log('hola que tal: chat propio, no se pausa ni se abre ticket');
-                return;
-            }
-            const destinos = destinosClienteReales(await idsDeEsteMensaje(msg));
-            if (!destinos.size) {
-                console.log(
-                    `hola que tal: no es este chat (from=${msg.from} to=${msg.to} remote=${msg.id?.remote})`
-                );
-                return;
-            }
-            if (esComandoReanudar(texto)) {
-                await pausarChatsEnriquecidos(destinos, 'cerrar ticket (espera confirm)');
-                await pedirConfirmacionCierreTicket(destinos);
-                return;
-            }
-            await pausarYAvisarAdmin(destinos, 'hola que tal');
-            await new Promise((r) => setTimeout(r, 400));
-            await pausarChatsEnriquecidos(destinos, 'hola que tal (lock)');
-            console.log(`Pausa SOLO este chat (hola que tal): ${[...destinos].join(',')}`);
-            return;
-        }
 
         if (idsEnviadosPorBot.has(id) || fueEnvioDelBot(msg)) return;
         const dest = chatId(msg);

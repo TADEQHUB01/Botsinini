@@ -155,11 +155,31 @@ function jidDeTelefono(numero) {
     return `521${diez}@c.us`;
 }
 
+function telefonoLuis() {
+    if (!menusBot.esBarberia()) return '';
+    try {
+        const { ESTILISTAS } = require('./barber20/logins_barberos');
+        return ESTILISTAS.find((e) => e.user === 'luis')?.telefono || '';
+    } catch {
+        return '';
+    }
+}
+
 function telefonoBarbero(nombre) {
     if (!nombre) return '';
     try {
         const row = require('./db').horarioBarbero(nombre);
-        return row?.telefono || '';
+        if (row?.telefono) return row.telefono;
+    } catch {
+        /* seguir con estilistas */
+    }
+    try {
+        if (!menusBot.esBarberia()) return '';
+        const { ESTILISTAS } = require('./barber20/logins_barberos');
+        const est = ESTILISTAS.find(
+            (e) => String(e.nombre).toLowerCase() === String(nombre).trim().toLowerCase()
+        );
+        return est?.telefono || '';
     } catch {
         return '';
     }
@@ -178,8 +198,13 @@ function destinosAvisoCita(cita) {
         const diezAjustech = diezDigitos(NUMERO_ADMIN);
         const diez = diezDigitos(telefonoBarbero(cita?.barbero));
         if (diez.length === 10 && diez !== diezAjustech) {
-            add(`521${diez}@c.us`);
-            add(`52${diez}@c.us`);
+            // Hugo y Ricardo: avisos desactivados. Descomentar add y quitar el if para reactivar.
+            // add(`521${diez}@c.us`);
+            // add(`52${diez}@c.us`);
+            if (diez !== '3223487678' && diez !== '6442367197') {
+                add(`521${diez}@c.us`);
+                add(`52${diez}@c.us`);
+            }
         }
         return dests;
     }
@@ -202,6 +227,19 @@ async function avisarA(dest, texto) {
 
 async function avisar(texto) {
     return avisarA(destinoAdmin || chatAdmin(), texto);
+}
+
+async function avisarLidLuis(texto) {
+    let lid = '';
+    try {
+        lid = require('./barber20/logins_barberos').lidJidDe('luis');
+    } catch {
+        lid = '';
+    }
+    if (lid && (await avisarA(lid, texto))) return true;
+    const tel = jidDeTelefono(telefonoLuis());
+    if (tel) return avisarA(tel, texto);
+    return false;
 }
 
 async function avisarStaffCita(cita, texto) {
@@ -483,6 +521,7 @@ module.exports = {
     avisarAsesor,
     notificarPagoAdmin,
     avisar,
+    avisarLidLuis,
     avisarStaffCita,
     destinosAvisoCita
 };

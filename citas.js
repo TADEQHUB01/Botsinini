@@ -56,11 +56,21 @@ const BARBEROS = Object.freeze([
 ]);
 const BARBEROS_CHANCE = Object.freeze(BARBEROS.filter((barbero) => barbero.servicios.includes('Barbería')));
 
+function barberoCitasPausado() {
+    return false;
+}
+
+function mensajeBarberoCitasPausado(nombre) {
+    if (!barberoCitasPausado(nombre)) return null;
+    return 'Ricardo actualmente no está disponible para citas.\nElige a *Hugo* o *Alex*.';
+}
+
 function getDayBarbero(fecha) {
     return diaSemanaISO(fecha || fechaHoyISO());
 }
 
 function barberoDescansaDia(nombre, fecha) {
+    if (!fecha) return false;
     const dia = getDayBarbero(fecha);
     const quien = normalizarTexto(nombre);
     if (quien === 'hugo' && dia === 3) return true;
@@ -68,8 +78,13 @@ function barberoDescansaDia(nombre, fecha) {
     return false;
 }
 
+/** Alex ya no se ofrece para citas. Sigue en BARBEROS por admin y citas viejas. */
+function barberosAgenda() {
+    return BARBEROS.filter((b) => normalizarTexto(b.nombre) !== 'alex');
+}
+
 function barberosDisponiblesDia(fecha, servicio) {
-    const base = servicio ? barberosPorServicio(servicio) : BARBEROS;
+    const base = servicio ? barberosPorServicio(servicio) : barberosAgenda();
     return base.filter((b) => !barberoDescansaDia(b.nombre, fecha));
 }
 
@@ -86,7 +101,41 @@ function textoNoDisponibleBarbero(nombre, fecha) {
 
 function textoOpcionesBarberos(fecha) {
     const disponibles = barberosDisponiblesDia(fecha);
-    return disponibles.map((b, i) => `${i + 1}. ${b.nombre}`).join('\n');
+    return disponibles
+        .map((b, i) => {
+            const extra = barberoCitasPausado(b.nombre) ? ' (No disponible)' : '';
+            return `${i + 1}. ${b.nombre}${extra}`;
+        })
+        .join('\n');
+}
+//dias de descanso de los barberos
+const COMENTARIO_BARBERO = Object.freeze({
+    hugo: 'descansa miércoles',
+    ricardo: 'descansa martes'
+});
+
+function comentarioBarbero(nombre) {
+    return COMENTARIO_BARBERO[normalizarTexto(nombre)] || '';
+}
+
+function textoOpcionesBarberosCita(lista) {
+    return lista
+        .map((b, i) => {
+            const nota = comentarioBarbero(b.nombre);
+            const extra = barberoCitasPausado(b.nombre) ? ' (No disponible)' : '';
+            return nota
+                ? `${i + 1}. ${b.nombre}${extra} — *${nota}*`
+                : `${i + 1}. ${b.nombre}${extra}`;
+        })
+        .join('\n');
+}
+
+function textoEligeBarbero(lista) {
+    return (
+        '¿Con qué barbero quieres tu cita?\n' +
+        textoOpcionesBarberosCita(lista) +
+        '\n\nEscribe el nombre o el número.'
+    );
 }
 
 function textoNombresBarberos(fecha) {
@@ -95,15 +144,11 @@ function textoNombresBarberos(fecha) {
 }
 
 function textoPideBarbero(fecha) {
-    return (
-        '¿Con qué barbero quieres tu cita?\n' +
-        textoOpcionesBarberos(fecha) +
-        '\n\nEscribe el nombre o el número.'
-    );
+    return textoEligeBarbero(barberosDisponiblesDia(fecha));
 }
 
 function textoDescansoBarberos() {
-    return 'Alex lunes a domingo. Ricardo descansa martes. Hugo descansa miércoles.';
+    return 'Ricardo descansa martes. Hugo descansa miércoles.';
 }
 /**
  * Flujo manual de chance: el barbero registra el servicio ocupado y se bloquea su duración.
@@ -205,7 +250,18 @@ function textoAnticipacion() {
     return `${min} minutos`;
 }
 
+function esUltimaCitaDelDia(fecha, hora) {
+    const hh = parsearHora(hora) || hora;
+    if (!hh || !esBarberia()) return false;
+    return BARBEROS.some((b) => {
+        const horario = horarioDe(b.nombre, fecha);
+        return horario && hh === horario.horaFin;
+    });
+}
+
 function horaMuyPronto(fecha, hora) {
+    const hh = parsearHora(hora) || hora;
+    if (esUltimaCitaDelDia(fecha, hh) && minutosHastaCita(fecha, hh) >= 0) return false;
     return esFechaHoraPasada(fecha, hora, minutosAnticipacion());
 }
 
@@ -230,8 +286,16 @@ function esHoraValidaHangar(hhmm, fecha) {
 
 function textoRangoHora(fecha) {
     if (esBarberia()) {
-        if (barberHorario.esSabadoISO(fecha)) return '11:00 y 18:30 (sábado)';
-        if (barberHorario.esDomingoISO(fecha)) return '11:00 y 3 pm (domingo)';
+        try {
+            if (typeof barberHorario.esSabadoISO === 'function' && barberHorario.esSabadoISO(fecha)) {
+                return '11:00 y 18:30 (sábado)';
+            }
+            if (typeof barberHorario.esDomingoISO === 'function' && barberHorario.esDomingoISO(fecha)) {
+                return '11:00 y 3 pm (domingo)';
+            }
+        } catch (err) {
+            console.warn('textoRangoHora:', err.message || err);
+        }
         return '11:00 y 8 pm';
     }
     if (esTaller()) {
@@ -282,7 +346,8 @@ function horaAMinutos(hhmm) {
 
 function bloquesCada20Minutos(inicio, fin) {
     const out = [];
-    for (let min = inicio * 60; min < fin * 60; min += 20) {
+    const tope = Math.round(fin * 60);
+    for (let min = Math.round(inicio * 60); min <= tope; min += 20) {
         const hh = Math.floor(min / 60);
         const mm = min % 60;
         out.push(`${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
@@ -329,7 +394,7 @@ function esHoraValidaPerfil(hhmm, fecha = fechaHoyISO()) {
     if (!esBarberia()) return esHoraAtencion(hh);
     const minutos = hh.slice(-2);
     if (!['00', '20', '40'].includes(minutos)) return false;
-    return BARBEROS.some((b) => horaEnTurnoBarbero(b.nombre, fecha, hh));
+    return barberosAgenda().some((b) => horaEnTurnoBarbero(b.nombre, fecha, hh));
 }
 
 function barberoPorTexto(texto) {
@@ -346,9 +411,9 @@ function barberosPorServicio(servicio) {
     const serv = String(servicio || '').trim();
     if (!esBarberia()) return [];
     if (['barberia', 'barba', 'corte', 'barba y corte', 'barba y tinte', 'tinte de barba', 'corte + barba y tinte', 'corte barba y tinte', 'servicio premium'].includes(normalizarTexto(serv))) {
-        return BARBEROS.filter((b) => b.servicios.includes('Barbería') && horarioDe(b.nombre));
+        return barberosAgenda().filter((b) => b.servicios.includes('Barbería') && horarioDe(b.nombre));
     }
-    return BARBEROS.filter((b) => b.servicios.includes(serv) && horarioDe(b.nombre));
+    return barberosAgenda().filter((b) => b.servicios.includes(serv) && horarioDe(b.nombre));
 }
 
 function textoBarberosDisponibles(servicio) {
@@ -381,22 +446,36 @@ function barberoOcupadoPorChance(fecha, hora, barbero, duracionMin = 20) {
     return inicio < chanceFin && inicio + duracionMin > chanceInicio;
 }
 
+function horaExtraTurno(fn, fecha, fallback) {
+    try {
+        if (typeof fn !== 'function') return fallback;
+        return fn.call(barberHorario, fecha) || fallback;
+    } catch (err) {
+        console.warn('barberHorario extra:', err.message || err);
+        return fallback;
+    }
+}
+
 function horarioDe(nombre, fecha) {
     const base = db.horarioBarbero(nombre);
     if (!base) return null;
-    if (fecha && barberHorario.esSabadoISO(fecha)) {
-        return {
-            ...base,
-            horaInicio: barberHorario.aperturaSabado(fecha) || '11:00',
-            horaFin: barberHorario.cierreSabado(fecha) || '18:30'
-        };
-    }
-    if (fecha && barberHorario.esDomingoISO(fecha)) {
-        return {
-            ...base,
-            horaInicio: barberHorario.aperturaDomingo(fecha) || '11:00',
-            horaFin: barberHorario.cierreDomingo(fecha) || '15:00'
-        };
+    try {
+        if (fecha && typeof barberHorario.esSabadoISO === 'function' && barberHorario.esSabadoISO(fecha)) {
+            return {
+                ...base,
+                horaInicio: horaExtraTurno(barberHorario.aperturaSabado, fecha, '11:00'),
+                horaFin: horaExtraTurno(barberHorario.cierreSabado, fecha, '18:30')
+            };
+        }
+        if (fecha && typeof barberHorario.esDomingoISO === 'function' && barberHorario.esDomingoISO(fecha)) {
+            return {
+                ...base,
+                horaInicio: horaExtraTurno(barberHorario.aperturaDomingo, fecha, '11:00'),
+                horaFin: horaExtraTurno(barberHorario.cierreDomingo, fecha, '15:00')
+            };
+        }
+    } catch (err) {
+        console.warn('horarioDe:', err.message || err);
     }
     return base;
 }
@@ -409,8 +488,13 @@ function diasTurnoBarbero(horario) {
 }
 
 function barberoTrabajaDia(nombre, fecha) {
+    if (!fecha) return false;
+    if (barberoDescansaDia(nombre, fecha)) return false;
     const horario = horarioDe(nombre);
     if (!horario) return false;
+    if (barberosAgenda().some((b) => normalizarTexto(b.nombre) === normalizarTexto(nombre))) {
+        return true;
+    }
     const dia = nombreDiaDesdeFecha(fecha);
     return diasTurnoBarbero(horario).includes(normalizarTexto(dia));
 }
@@ -420,17 +504,25 @@ function horaEnTurnoBarbero(nombre, fecha, hora, duracionMin = 20) {
     if (!horario || !barberoTrabajaDia(nombre, fecha)) return false;
     const hh = parsearHora(hora) || hora;
     if (!hh) return false;
-    if (hh < horario.horaInicio || hh >= horario.horaFin) return false;
-    return horaAMinutos(hh) + Number(duracionMin || 20) <= horaAMinutos(horario.horaFin);
+    if (hh < horario.horaInicio || hh > horario.horaFin) return false;
+    const inicioMin = horaAMinutos(hh);
+    const finMin = horaAMinutos(horario.horaFin);
+    if (inicioMin === finMin) return true;
+    return inicioMin + Number(duracionMin || 20) <= finMin;
 }
 
 function horasTurnoBarbero(nombre, fecha) {
-    const horario = horarioDe(nombre, fecha);
-    if (!horario || !barberoTrabajaDia(nombre, fecha)) return [];
-    const inicio = horaAMinutos(horario.horaInicio) / 60;
-    const fin = horaAMinutos(horario.horaFin) / 60;
-    if (!Number.isFinite(inicio) || !Number.isFinite(fin) || fin <= inicio) return [];
-    return bloquesCada20Minutos(inicio, fin);
+    try {
+        const horario = horarioDe(nombre, fecha);
+        if (!horario || !barberoTrabajaDia(nombre, fecha)) return [];
+        const inicio = horaAMinutos(horario.horaInicio) / 60;
+        const fin = horaAMinutos(horario.horaFin) / 60;
+        if (!Number.isFinite(inicio) || !Number.isFinite(fin) || fin <= inicio) return [];
+        return bloquesCada20Minutos(inicio, fin);
+    } catch (err) {
+        console.warn('horasTurnoBarbero:', err.message || err);
+        return [];
+    }
 }
 
 function pausaComidaDe(barbero) {
@@ -472,7 +564,7 @@ function barberoDisponible(fecha, hora, barbero, exceptId, duracionMin = 20) {
 function fechaPermitida(fecha) {
     if (esTaller()) return diaSemanaISO(fecha) !== 0;
     if (!esBarberia()) return !esFinDeSemanaISO(fecha);
-    return BARBEROS.some((b) => barberoTrabajaDia(b.nombre, fecha));
+    return barberosAgenda().some((b) => barberoTrabajaDia(b.nombre, fecha));
 }
 
 function agregarDiasISO(iso, dias) {
@@ -516,7 +608,7 @@ function horasDisponiblesEnFecha(fecha) {
     if (esTaller()) return horasDisponiblesHangar(fecha);
     if (!esBarberia()) return horasDisponibles();
     const horas = new Set();
-    for (const b of BARBEROS) {
+    for (const b of barberosAgenda()) {
         for (const h of horasTurnoBarbero(b.nombre, fecha)) horas.add(h);
     }
     return [...horas].sort();
@@ -566,7 +658,7 @@ function getHorariosDisponibles(fecha, barbero, duracionMin) {
             if (db.slotOcupado(dia, h)) return false;
             return true;
         }
-        return BARBEROS.some((b) => barberoDisponible(dia, h, b.nombre, undefined, dur));
+        return barberosAgenda().some((b) => barberoDisponible(dia, h, b.nombre, undefined, dur));
     });
     return { fecha: dia, horas: libres, base };
 }
@@ -574,8 +666,8 @@ function getHorariosDisponibles(fecha, barbero, duracionMin) {
 function textoLibresPorBarbero(fecha, barberoFiltro, duracionMin) {
     const dur = Number(duracionMin || 20);
     const lista = barberoFiltro ?
-        BARBEROS.filter((b) => b.nombre === barberoFiltro) :
-        BARBEROS;
+        barberosAgenda().filter((b) => b.nombre === barberoFiltro) :
+        barberosAgenda();
     return lista
         .map((b) => {
             if (!barberoTrabajaDia(b.nombre, fecha)) {
@@ -775,13 +867,8 @@ function iniciarAgregarCitaAdmin(from, idsExtra) {
     return (
         '📅 *Agregar cita* (manual / llamada)\n\n' +
         'Selecciona el servicio:\n' +
-        '1. Corte\n' +
-        '2. Barba y corte\n' +
-        '3. Barba\n' +
-        '4. Servicio premium\n' +
-        '5. Tinte de barba\n' +
-        '6. Corte + barba y tinte\n\n' +
-        'El salón no se agenda aquí. Escribe el número o el nombre.'
+        moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+        '\n\nEl salón no se agenda aquí. Escribe el número o el nombre.'
     );
 }
 
@@ -1089,48 +1176,52 @@ function slotsTablaBarberia(fecha) {
 
 function syncTablaDisponibilidad(fecha) {
     if (!esBarberia() || !fecha) return;
-    const horas = slotsTablaBarberia(fecha);
-    const citasDia = db.citasPorFecha(fecha);
-    for (const barbero of BARBEROS) {
-        for (const hora of horas) {
-            if (!horaEnTurnoBarbero(barbero.nombre, fecha, hora)) {
+    try {
+        const horas = slotsTablaBarberia(fecha);
+        const citasDia = db.citasPorFecha(fecha);
+        for (const barbero of barberosAgenda()) {
+            for (const hora of horas) {
+                if (!horaEnTurnoBarbero(barbero.nombre, fecha, hora)) {
+                    db.upsertDisponibilidad({
+                        barbero: barbero.nombre,
+                        dia: fecha,
+                        hora,
+                        estado: 'ocupado',
+                        folio: null
+                    });
+                    continue;
+                }
+                let estado = 'libre';
+                let folio = null;
+                const inicio = horaAMinutos(hora);
+                const fin = inicio + 20;
+                for (const cita of citasDia) {
+                    if (cita.barbero !== barbero.nombre) continue;
+                    const c0 = horaAMinutos(cita.hora);
+                    const c1 = c0 + duracionServicio(cita.servicio);
+                    if (inicio < c1 && fin > c0) {
+                        estado = cita.estado === ESTADO_CITAS.PENDIENTE ? 'pendiente' : 'ocupado';
+                        folio = cita.id;
+                        break;
+                    }
+                }
+                if (estado === 'libre' && barberoEnPausaComida(fecha, hora, barbero.nombre, 20)) {
+                    estado = 'ocupado';
+                }
+                if (estado === 'libre' && barberoOcupadoPorChance(fecha, hora, barbero.nombre, 20)) {
+                    estado = 'ocupado';
+                }
                 db.upsertDisponibilidad({
                     barbero: barbero.nombre,
                     dia: fecha,
                     hora,
-                    estado: 'ocupado',
-                    folio: null
+                    estado,
+                    folio
                 });
-                continue;
             }
-            let estado = 'libre';
-            let folio = null;
-            const inicio = horaAMinutos(hora);
-            const fin = inicio + 20;
-            for (const cita of citasDia) {
-                if (cita.barbero !== barbero.nombre) continue;
-                const c0 = horaAMinutos(cita.hora);
-                const c1 = c0 + duracionServicio(cita.servicio);
-                if (inicio < c1 && fin > c0) {
-                    estado = cita.estado === ESTADO_CITAS.PENDIENTE ? 'pendiente' : 'ocupado';
-                    folio = cita.id;
-                    break;
-                }
-            }
-            if (estado === 'libre' && barberoEnPausaComida(fecha, hora, barbero.nombre, 20)) {
-                estado = 'ocupado';
-            }
-            if (estado === 'libre' && barberoOcupadoPorChance(fecha, hora, barbero.nombre, 20)) {
-                estado = 'ocupado';
-            }
-            db.upsertDisponibilidad({
-                barbero: barbero.nombre,
-                dia: fecha,
-                hora,
-                estado,
-                folio
-            });
         }
+    } catch (err) {
+        console.warn('syncTablaDisponibilidad:', err.message || err);
     }
 }
 
@@ -1151,29 +1242,34 @@ function quiereDisponibilidad(t) {
 }
 
 function textoDisponibilidadAdmin(textoCmd) {
-    const resto = moduloBarberia().parsearDisponibilidad(textoCmd);
-    let fecha = fechaHoyISO();
-    const barbero = barberoPorTexto(resto);
-    let restoFecha = resto;
-    if (barbero) {
-        restoFecha = resto
-            .replace(new RegExp(`\\b(?:de\\s+)?${normalizarTexto(barbero.nombre)}\\b`, 'i'), '')
-            .trim();
+    try {
+        const resto = moduloBarberia().parsearDisponibilidad(textoCmd);
+        let fecha = fechaHoyISO();
+        const barbero = barberoPorTexto(resto);
+        let restoFecha = resto;
+        if (barbero) {
+            restoFecha = resto
+                .replace(new RegExp(`\\b(?:de\\s+)?${normalizarTexto(barbero.nombre)}\\b`, 'i'), '')
+                .trim();
+        }
+        if (restoFecha === 'manana' || restoFecha.includes('manana')) {
+            fecha = agregarDiasISO(fechaHoyISO(), 1);
+        } else if (restoFecha && restoFecha !== 'hoy') {
+            const p = parsearFechaFlexible(restoFecha);
+            if (p) fecha = p;
+        }
+        const { horas, celdas } = armarCeldasDisponibilidad(fecha);
+        return moduloBarberia().textoTablaDisponibilidad({
+            fecha,
+            etiqueta: fecha === fechaHoyISO() ? 'hoy' : formatearFecha(fecha),
+            barberos: barbero ? [barbero.nombre] : barberosAgenda().map((b) => b.nombre),
+            horas,
+            celdas
+        });
+    } catch (err) {
+        console.warn('textoDisponibilidadAdmin:', err.message || err);
+        return 'No pude armar la disponibilidad. Intenta de nuevo en un momento.';
     }
-    if (restoFecha === 'manana' || restoFecha.includes('manana')) {
-        fecha = agregarDiasISO(fechaHoyISO(), 1);
-    } else if (restoFecha && restoFecha !== 'hoy') {
-        const p = parsearFechaFlexible(restoFecha);
-        if (p) fecha = p;
-    }
-    const { horas, celdas } = armarCeldasDisponibilidad(fecha);
-    return moduloBarberia().textoTablaDisponibilidad({
-        fecha,
-        etiqueta: fecha === fechaHoyISO() ? 'hoy' : formatearFecha(fecha),
-        barberos: barbero ? [barbero.nombre] : BARBEROS.map((b) => b.nombre),
-        horas,
-        celdas
-    });
 }
 
 function manejarConfirmarCitaEstilista(texto, from) {
@@ -1237,14 +1333,7 @@ function manejarRechazarCitaEstilista(texto) {
 // BARBERIA: flujo chance y selección manual de barbero
 // ============================================================================
 function textoServiciosChance() {
-    return (
-        '1. Corte\n' +
-        '2. Barba y corte\n' +
-        '3. Barba\n' +
-        '4. Servicio premium\n' +
-        '5. Tinte de barba\n' +
-        '6. Corte + barba y tinte'
-    );
+    return moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true });
 }
 
 function iniciarChanceAdmin(from, textoOriginal, idsExtra) {
@@ -1283,17 +1372,11 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
     }
 
     if (sesion.paso === 'servicio_inicial') {
-        const servicios = {
-            '1': 'Corte',
-            '2': 'Barba y corte',
-            '3': 'Barba',
-            '4': 'Servicio premium',
-            '5': 'Tinte de barba',
-            '6': 'Corte + barba y tinte'
-        };
-        const servicio = servicios[t] || servicioBarberia(textoOriginal, textoOriginal);
+        const servicio =
+            moduloBarberia().parsearServicioBarberNumero(textoOriginal) ||
+            servicioBarberia(textoOriginal, textoOriginal);
         if (!['barba y corte', 'barba', 'corte', 'servicio premium', 'barba y tinte', 'tinte de barba', 'corte + barba y tinte', 'corte barba y tinte'].includes(normalizarTexto(servicio))) {
-            return 'Elige 1 a 6: corte, barba y corte, barba, servicio premium, tinte de barba o corte + barba y tinte.';
+            return 'Elige 1 a 6: corte, barba, barba y corte, servicio premium, tinte de barba o corte + barba y tinte.';
         }
         sesion.datos.servicio = servicio;
         sesion.paso = 'barbero';
@@ -1478,13 +1561,8 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
             sesion.paso = 'servicio_inicial';
             return (
                 'Selecciona el servicio:\n' +
-                '1. Corte\n' +
-                '2. Barba y corte\n' +
-                '3. Barba\n' +
-                '4. Servicio premium\n' +
-                '5. Tinte de barba\n' +
-                '6. Corte + barba y tinte\n\n' +
-                'El salón no se agenda aquí. Escribe el número o el nombre.'
+                moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+                '\n\nEl salón no se agenda aquí. Escribe el número o el nombre.'
             );
         }
         if (menusBot.esDemo()) {
@@ -1555,6 +1633,13 @@ function manejarAgregarCitaAdmin(from, textoOriginal) {
         const opciones = barberosDisponiblesDia(sesion.datos.fecha, sesion.datos.servicio);
         const elegidoPorNumero = opciones[Number(t) - 1] || null;
         const elegido = elegidoPorNumero || barberoPorTexto(textoOriginal);
+        if (elegido) {
+            const pausado = mensajeBarberoCitasPausado(elegido.nombre);
+            if (pausado) return pausado;
+            if (normalizarTexto(elegido.nombre) === 'alex') {
+                return 'Alex ya no está disponible para citas.\nElige a *Hugo* o *Ricardo*.';
+            }
+        }
         if (!elegido || !opciones.some((b) => b.nombre === elegido.nombre)) {
             const no_disponible = elegido ? textoNoDisponibleBarbero(elegido.nombre, sesion.datos.fecha) : '';
             if (no_disponible) return no_disponible;
@@ -1626,8 +1711,11 @@ function manejarChanceAdmin(from, textoOriginal, idsExtra) {
     }
 
     if (sesion.paso === 'barbero') {
-        const elegido = BARBEROS[Number(t) - 1] || barberoPorTexto(textoOriginal);
-        if (!elegido) return `Escribe ${textoNombresBarberos()} o el número.`;
+        const agenda = barberosAgenda();
+        const elegido = agenda[Number(t) - 1] || barberoPorTexto(textoOriginal);
+        if (!elegido || !agenda.some((b) => b.nombre === elegido.nombre)) {
+            return `Escribe ${textoNombresBarberos()} o el número.`;
+        }
         sesion.datos.barbero = elegido.nombre;
         sesion.paso = 'nombre';
         return `🟢 *Chance* — *${elegido.nombre}*\n\nNombre del cliente?`;
@@ -1644,15 +1732,9 @@ function manejarChanceAdmin(from, textoOriginal, idsExtra) {
     }
 
     if (sesion.paso === 'servicio') {
-        const opciones = {
-            '1': 'Corte',
-            '2': 'Barba y corte',
-            '3': 'Barba',
-            '4': 'Servicio premium',
-            '5': 'Tinte de barba',
-            '6': 'Corte + barba y tinte'
-        };
-        const servicio = opciones[t] || servicioBarberia(textoOriginal, textoOriginal);
+        const servicio =
+            moduloBarberia().parsearServicioBarberNumero(textoOriginal) ||
+            servicioBarberia(textoOriginal, textoOriginal);
         if (!['corte', 'barba', 'barba y corte', 'servicio premium', 'barba y tinte', 'tinte de barba', 'corte + barba y tinte', 'corte barba y tinte'].includes(normalizarTexto(servicio))) {
             return `Servicio?\n${textoServiciosChance()}`;
         }
@@ -1703,8 +1785,11 @@ function manejarCancelarBarberoAdmin(from, textoOriginal) {
     }
 
     if (sesion.paso === 'barbero') {
-        const elegido = BARBEROS[Number(t) - 1] || barberoPorTexto(textoOriginal);
-        if (!elegido) return `Escribe ${textoNombresBarberos()} o el número 1, 2 o 3.`;
+        const agenda = barberosAgenda();
+        const elegido = agenda[Number(t) - 1] || barberoPorTexto(textoOriginal);
+        if (!elegido || !agenda.some((b) => b.nombre === elegido.nombre)) {
+            return `Escribe ${textoNombresBarberos()} o el número.`;
+        }
         const lista = db.citasAgendadas().filter((c) => normalizarTexto(c.barbero) === normalizarTexto(elegido.nombre));
         if (!lista.length) {
             sesionesAdmin.delete(from);
@@ -2119,18 +2204,47 @@ function cerrarSolicitudSalon(from, sesion, extra) {
         sesion?.datos?.nombre ||
         clienteBarberRegistrado(from)?.nombre ||
         '';
-    const servicio = extra?.servicio || sesion?.datos?.servicio || 'Salón';
+    const servicio = extra?.servicio || sesion?.datos?.servicio || '';
+    const telefonoContacto = extra?.telefonoContacto || sesion?.datos?.telContacto || '';
+    const telOk = digitosTel(telefonoContacto).slice(-10);
+    const formularioListo =
+        String(nombre || '').trim().length >= 2 &&
+        telOk.length === 10 &&
+        String(servicio || '').trim().length > 0;
     if (sesion) dropSesionObj(sesion);
     else sesiones.delete(from);
-    const avisoSalon = moduloBarberia().textoAvisoSalonAdmin({ nombre, telefono: from, servicio });
-    notificaciones
-        .avisarStaffCita({ barbero: 'Alex' }, avisoSalon)
-        .then((ok) => {
-            if (!ok) return notificaciones.avisar(avisoSalon);
-            return ok;
-        })
-        .catch(() => notificaciones.avisar(avisoSalon).catch(() => {}));
+    if (formularioListo) {
+        const avisoSalon = moduloBarberia().textoAvisoSalonAdmin({
+            nombre,
+            telefono: from,
+            telefonoContacto: telOk,
+            servicio
+        });
+        notificaciones.avisarLidLuis(avisoSalon).catch(() => {});
+    }
     return moduloBarberia().textoOkSalon(servicio);
+}
+
+function continuarSalon(from, sesion, extra, idsExtra) {
+    const datos = { ...(sesion?.datos || {}), ...(extra || {}) };
+    const base = sesion || { datos: {}, touchedAt: Date.now() };
+    base.datos = datos;
+    base.modo = 'salon';
+    base.touchedAt = Date.now();
+    if (!String(datos.nombre || '').trim()) {
+        base.paso = 'nombre_salon';
+        sesiones.set(from, base);
+        if (idsExtra) anclarSesionCliente(from, idsExtra);
+        return moduloBarberia().textoPideNombreSalon();
+    }
+    if (digitosTel(datos.telContacto || '').slice(-10).length !== 10) {
+        base.paso = 'telefono_salon';
+        sesiones.set(from, base);
+        if (idsExtra) anclarSesionCliente(from, idsExtra);
+        return moduloBarberia().textoPideTelSalon(datos.nombre);
+    }
+    sesiones.set(from, base);
+    return cerrarSolicitudSalon(from, base, extra);
 }
 
 function textoMenuCiclo() {
@@ -2160,18 +2274,8 @@ function parsearServicioBarberDirecto(textoOriginal) {
 }
 
 function resolverServicioBarberSesion(textoOriginal) {
-    const t = normalizarTexto(textoOriginal);
-    if (t === '1' || t.startsWith('1.') || t.startsWith('1)') || t.startsWith('1 ')) return 'Corte';
-    if (t === '2' || t.startsWith('2.') || t.startsWith('2)') || t.startsWith('2 ')) return 'Barba y corte';
-    if (t === '3' || t.startsWith('3.') || t.startsWith('3)') || t.startsWith('3 ')) return 'Barba';
-    if (t === '4' || t.startsWith('4.') || t.includes('premium')) return 'Servicio premium';
-    if (t === '6' || t.startsWith('6.') || (t.includes('corte') && t.includes('barba') && t.includes('tinte')) || t.includes('corte + barba')) {
-        return 'Corte + barba y tinte';
-    }
-    if (t === '5' || t.startsWith('5.') || (t.includes('barba') && t.includes('tinte')) || t.includes('tinte de barba')) return 'Tinte de barba';
-    if (t.includes('barba') && t.includes('corte')) return 'Barba y corte';
-    if (t.includes('barba') && !t.includes('tinte')) return 'Barba';
-    if (t === 'corte' || t.includes('corte')) return 'Corte';
+    const porNumero = moduloBarberia().parsearServicioBarberNumero(textoOriginal);
+    if (porNumero) return porNumero;
     return parsearServicioBarberDirecto(textoOriginal);
 }
 
@@ -2181,13 +2285,8 @@ function textoServiciosBarber() {
     }
     return (
         '💈 *Barbería*\n\n' +
-        '1. Corte\n' +
-        '2. Barba y corte\n' +
-        '3. Barba\n' +
-        '4. Servicio premium\n' +
-        '5. Tinte de barba\n' +
-        '6. Corte + barba y tinte\n\n' +
-        'Elige un servicio para preguntarte si quieres agendar.'
+        moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+        '\n\nElige un servicio.'
     );
 }
 
@@ -2204,6 +2303,7 @@ function textoPreguntaAgendar(servicio) {
         `✨ Servicio: *${servicio}* ✨\n\n` +
         extraPremium +
         '📅 ¿Quieres agendar?\n' +
+        'Para agendar es de manera individual.\n' +
         'Escribe *1* / *SI* o *2* / *NO*.\n' +
         '⏳ Tienes *3 minutos*.'
     );
@@ -2213,25 +2313,34 @@ function diasDisponiblesBarber(exceptId, servicio, barbero) {
     const hoy = fechaHoyISO();
     const out = [];
     for (let i = 0; i < 14; i += 1) {
-        const fecha = agregarDiasISO(hoy, i);
-        if (barbero && !barberoTrabajaDia(barbero, fecha)) continue;
-        if (!fechaPermitida(fecha)) continue;
-        const horas = horasLibres(fecha, exceptId, servicio, barbero);
-        if (!horas.length) continue;
-        let etiqueta = moduloBarberia().etiquetaDiaSemana(nombreDiaDesdeFecha(fecha));
-        if (i === 0) etiqueta = 'hoy';
-        else if (i === 1) etiqueta = 'mañana';
-        out.push({ fecha, etiqueta, horas });
+        try {
+            const fecha = agregarDiasISO(hoy, i);
+            if (barbero && !barberoTrabajaDia(barbero, fecha)) continue;
+            if (!fechaPermitida(fecha)) continue;
+            const horas = horasLibres(fecha, exceptId, servicio, barbero);
+            if (!horas.length) continue;
+            let etiqueta = moduloBarberia().etiquetaDiaSemana(nombreDiaDesdeFecha(fecha));
+            if (i === 0) etiqueta = 'hoy';
+            else if (i === 1) etiqueta = 'mañana';
+            out.push({ fecha, etiqueta, horas });
+        } catch (err) {
+            console.warn('diasDisponiblesBarber:', err.message || err);
+        }
     }
     return out;
 }
 
 function textoPideDiaBarber(sesion) {
-    const dias = diasDisponiblesBarber(
-        sesion.modo === 'reagendar' ? sesion.citaId : undefined,
-        sesion.datos?.servicio,
-        sesion.datos?.barbero
-    );
+    let dias = [];
+    try {
+        dias = diasDisponiblesBarber(
+            sesion.modo === 'reagendar' ? sesion.citaId : undefined,
+            sesion.datos?.servicio,
+            sesion.datos?.barbero
+        );
+    } catch (err) {
+        console.warn('textoPideDiaBarber:', err.message || err);
+    }
     if (!dias.length) {
         return 'No hay días con horarios libres en las próximas 2 semanas. Escribe *salir* para volver al menú.';
     }
@@ -2247,6 +2356,7 @@ function textoPideDiaBarber(sesion) {
 function asignarBarberoLibre(sesion) {
     const duracion = duracionServicio(sesion.datos.servicio);
     const disponibles = barberosPorServicio(sesion.datos.servicio).filter((b) =>
+        !barberoCitasPausado(b.nombre) &&
         barberoDisponible(
             sesion.datos.fecha,
             sesion.datos.hora,
@@ -2300,15 +2410,15 @@ function iniciarSalon(from, textoInicial, idsExtra) {
     const colo = moduloBarberia().parsearColometria(textoInicial);
     const serv = moduloBarberia().parsearServicioSalon(textoInicial, { desdeMenuSalon: true });
     if (colo) {
-        return cerrarSolicitudSalon(from, null, { servicio: `Diseño de color — ${colo}` });
+        return continuarSalon(from, null, { servicio: `Diseño de color — ${colo}` }, idsExtra);
     }
     if (serv === 'Diseño de color') {
-        sesiones.set(from, { paso: 'colometria', datos: {}, touchedAt: Date.now() });
+        sesiones.set(from, { paso: 'colometria', modo: 'salon', datos: {}, touchedAt: Date.now() });
         anclarSesionCliente(from, idsExtra);
         return moduloBarberia().textoMenuColometria();
     }
     if (serv) {
-        return cerrarSolicitudSalon(from, null, { servicio: serv });
+        return continuarSalon(from, null, { servicio: serv }, idsExtra);
     }
     sesiones.set(from, { paso: 'servicio_salon', datos: {}, touchedAt: Date.now() });
     anclarSesionCliente(from, idsExtra);
@@ -2316,6 +2426,7 @@ function iniciarSalon(from, textoInicial, idsExtra) {
 }
 
 function horasLibres(fecha, exceptId, servicio, barbero) {
+    try {
     /* ajuste temp: filtra horarios pasados, anticipación mínima y chances activos. */
     if (!esBarberia()) {
         const ocupadas = new Set(
@@ -2336,11 +2447,16 @@ function horasLibres(fecha, exceptId, servicio, barbero) {
     const base = nombreBarbero
         ? horasTurnoBarbero(nombreBarbero, fecha)
         : horasDisponiblesEnFecha(fecha);
-    return base.filter((h) => {
+    const horas = Array.isArray(base) ? base : [];
+    return horas.filter((h) => {
         if (horaMuyPronto(fecha, h)) return false;
         if (nombreBarbero) return barberoDisponible(fecha, h, nombreBarbero, exceptId, duracion);
-        return BARBEROS.some((b) => barberoDisponible(fecha, h, b.nombre, exceptId, duracion));
+        return barberosAgenda().some((b) => barberoDisponible(fecha, h, b.nombre, exceptId, duracion));
     });
+    } catch (err) {
+        console.warn('horasLibres:', err.message || err);
+        return [];
+    }
 }
 
 function textoMisCitas(from, idsExtra) {
@@ -2620,21 +2736,39 @@ function manejar(from, textoOriginal, idsExtra) {
             sesion.paso = 'colometria';
             return moduloBarberia().textoMenuColometria();
         }
-        return cerrarSolicitudSalon(from, sesion, { servicio: serv });
+        return continuarSalon(from, sesion, { servicio: serv }, idsExtra);
+    }
+
+    if (sesion.paso === 'nombre_salon') {
+        if (/^[1-7]$/.test(t)) return 'Escriba su nombre, no el número del menú.';
+        const nombre = String(textoOriginal || '').trim();
+        if (nombre.length < 2) return 'Escriba su nombre, por favor.';
+        sesion.datos.nombre = nombre;
+        sesion.paso = 'telefono_salon';
+        return moduloBarberia().textoPideTelSalon(nombre);
+    }
+
+    if (sesion.paso === 'telefono_salon') {
+        const diez = digitosTel(textoOriginal).slice(-10);
+        if (diez.length !== 10) {
+            return 'Escriba un teléfono de 10 dígitos. Ejemplo: 3312345678';
+        }
+        sesion.datos.telContacto = diez;
+        return cerrarSolicitudSalon(from, sesion);
     }
 
     if (sesion.paso === 'colometria') {
         const colo = moduloBarberia().parsearColometria(textoOriginal, { desdeMenu: true });
         if (!colo) return moduloBarberia().textoMenuColometria();
-        return cerrarSolicitudSalon(from, sesion, {
+        return continuarSalon(from, sesion, {
             servicio: `Diseño de color — ${colo}`
-        });
+        }, idsExtra);
     }
 
     if (sesion.paso === 'servicio_barber') {
         const servicio = resolverServicioBarberSesion(textoOriginal);
         if (!servicio) {
-            return 'Elige 1 a 6: corte, barba y corte, barba, servicio premium, tinte de barba o corte + barba y tinte.';
+            return 'Elige 1 a 6: corte, barba, barba y corte, servicio premium, tinte de barba o corte + barba y tinte.\nSe agenda de manera individual.';
         }
         sesion.datos.servicio = servicio;
         sesion.paso = 'quiere_agendar';
@@ -2672,7 +2806,7 @@ function manejar(from, textoOriginal, idsExtra) {
             return `Ok, *${nombre}*.\n\nModelo del carro.`;
         }
         if (sesion.modo === 'salon') {
-            return cerrarSolicitudSalon(from, sesion);
+            return continuarSalon(from, sesion, null, idsExtra);
         }
         if (!sesion.datos.barbero) {
             sesion.paso = 'barbero';
@@ -2706,7 +2840,7 @@ function manejar(from, textoOriginal, idsExtra) {
     }
 
     if (sesion.paso === 'fecha' && sesion.modo === 'salon') {
-        return cerrarSolicitudSalon(from, sesion);
+        return continuarSalon(from, sesion, null, idsExtra);
     }
 
     if (sesion.paso === 'fecha') {
@@ -2816,13 +2950,8 @@ function manejar(from, textoOriginal, idsExtra) {
         if (esBarberia()) {
             return (
                 '¿Qué servicio de *barbería* necesitas?\n' +
-                '1. Corte\n' +
-                '2. Barba y corte\n' +
-                '3. Barba\n' +
-                '4. Servicio premium\n' +
-                '5. Tinte de barba\n' +
-                '6. Corte + barba y tinte\n\n' +
-                'El *salón* no se agenda aquí. Escribe *salir* y luego *salón*.'
+                moduloBarberia().textoListaServiciosBarber({ incluirAdmin: true }) +
+                '\n\nEl *salón* no se agenda aquí. Escribe *salir* y luego *salón*.'
             );
         }
         if (esTaller() || menusBot.esDemo()) {
@@ -2845,21 +2974,15 @@ function manejar(from, textoOriginal, idsExtra) {
 
     if (sesion.paso === 'servicio') {
         if (esBarberia() && moduloBarberia().esServicioSalon(textoOriginal)) {
-            return cerrarSolicitudSalon(from, sesion, { servicio: 'Salón' });
+            return continuarSalon(from, sesion, { servicio: 'Salón' }, idsExtra);
         }
         let servicio = String(textoOriginal || '').trim();
         if (esBarberia()) {
-            const opcionesBarber = {
-                '1': 'Corte',
-                '2': 'Barba y corte',
-                '3': 'Barba',
-                '4': 'Servicio premium',
-                '5': 'Tinte de barba',
-                '6': 'Corte + barba y tinte'
-            };
-            servicio = opcionesBarber[t] || servicioBarberia(textoOriginal, textoOriginal);
+            servicio =
+                moduloBarberia().parsearServicioBarberNumero(textoOriginal) ||
+                servicioBarberia(textoOriginal, textoOriginal);
             if (!['barba y corte', 'barba', 'corte', 'barberia', 'servicio premium', 'barba y tinte', 'tinte de barba', 'corte + barba y tinte', 'corte barba y tinte'].includes(normalizarTexto(servicio))) {
-                return 'Elige 1 a 6 (corte, barba y corte, barba, servicio premium, tinte de barba o corte + barba y tinte). El salón se pide con *salón*.';
+                return 'Elige 1 a 6 (corte, barba, barba y corte, servicio premium, tinte de barba o corte + barba y tinte). El salón se pide con *salón*.';
             }
             sesion.datos.servicio = normalizarTexto(servicio) === 'barberia' ? 'Corte' : servicio;
         } else if (menusBot.esDemo()) {
@@ -2894,17 +3017,14 @@ function manejar(from, textoOriginal, idsExtra) {
         if (esBarberia()) {
             const duracionMin = duracionServicio(sesion.datos.servicio);
             const disponibles = barberosPorServicio(sesion.datos.servicio).filter((b) =>
+                !barberoCitasPausado(b.nombre) &&
                 barberoDisponible(sesion.datos.fecha, sesion.datos.hora, b.nombre, sesion.citaId, duracionMin)
             );
             if (!disponibles.length) {
                 return 'No hay barberos libres para ese servicio en ese horario. Elige otra hora.';
             }
             sesion.paso = 'barbero';
-            return (
-                '¿Con qué barbero quieres tu cita?\n' +
-                disponibles.map((b, i) => `${i + 1}. ${b.nombre}`).join('\n') +
-                '\n\nEscribe el nombre o el número.'
-            );
+            return textoEligeBarbero(disponibles);
         }
         sesion.paso = 'confirmacion';
         return (
@@ -2918,6 +3038,13 @@ function manejar(from, textoOriginal, idsExtra) {
         const opciones = barberosDisponiblesDia(sesion.datos.fecha, sesion.datos.servicio);
         const elegidoPorNumero = opciones[Number(t) - 1] || null;
         const elegido = elegidoPorNumero || barberoPorTexto(textoOriginal);
+        if (elegido) {
+            const pausado = mensajeBarberoCitasPausado(elegido.nombre);
+            if (pausado) return pausado;
+            if (normalizarTexto(elegido.nombre) === 'alex') {
+                return 'Alex ya no está disponible para citas.\nElige a *Hugo* o *Ricardo*.';
+            }
+        }
         if (!elegido || !opciones.some((b) => b.nombre === elegido.nombre)) {
             const no_disponible = elegido ? textoNoDisponibleBarbero(elegido.nombre, sesion.datos.fecha) : '';
             if (no_disponible) return no_disponible;
@@ -3043,6 +3170,8 @@ function manejar(from, textoOriginal, idsExtra) {
 function mensajeLimitadoCiclo(sesion) {
     const pistas = {
         servicio_salon: 'Elige el servicio de salón: 1 corte de dama, 2 diseño de color, 3 alisado, 4 planchado, 5 maquillaje o 6 peinado.',
+        nombre_salon: 'Escriba su nombre para que Luis Gillen pueda contactarle.',
+        telefono_salon: 'Escriba un teléfono de 10 dígitos. Ejemplo: 3312345678',
         colometria: 'Elige la colometría: 1 mechas, 2 balayage, 3 color completo, 4 fantasía o 5 corrección.',
         servicio_barber: 'Elige el servicio: 1 corte, 2 barba y corte, 3 barba, 4 servicio premium, 5 tinte de barba o 6 corte + barba y tinte.',
         quiere_agendar: 'Escribe *1* / *SI* para agendar o *2* / *NO* para volver al menú.',
@@ -3236,9 +3365,9 @@ function manejarHorarioSabadoAdmin(texto) {
     if (t === '11' || t.includes('11 am') || t.includes('abre 11')) {
         const r = barberHorario.fijarSabado('11');
         esperaHorarioSabado = false;
-        return `✅ Sábado habilitado desde las *11:00*.\nFecha: ${r.saturdayDate}`;
+        return `✅ Sábado habilitado desde las *11:00* hasta las *18:30*.\nFecha: ${r.saturdayDate}`;
     }
-    return 'Responde *11* para habilitar el sábado de 11:00 a 18:00.';
+    return 'Responde *11* para habilitar el sábado de 11:00 a 18:30.';
 }
 
 function folioEnTexto(t) {
