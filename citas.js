@@ -62,7 +62,7 @@ function barberoCitasPausado() {
 
 function mensajeBarberoCitasPausado(nombre) {
     if (!barberoCitasPausado(nombre)) return null;
-    return 'Ricardo actualmente no está disponible para citas.\nElige a *Hugo* o *Alex*.';
+    return 'No está disponible para citas.\nElige a *Hugo* o *Ricardo*.';
 }
 
 function getDayBarbero(fecha) {
@@ -148,7 +148,7 @@ function textoPideBarbero(fecha) {
 }
 
 function textoDescansoBarberos() {
-    return 'Ricardo descansa martes. Hugo descansa miércoles.';
+    return 'Ricardo descansa martes. Hugo descansa miércoles. Alex no está disponible.';
 }
 /**
  * Flujo manual de chance: el barbero registra el servicio ocupado y se bloquea su duración.
@@ -352,6 +352,10 @@ function bloquesCada20Minutos(inicio, fin) {
         const mm = min % 60;
         out.push(`${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
     }
+    const ultimoHh = Math.floor(tope / 60);
+    const ultimoMm = tope % 60;
+    const ultimo = `${String(ultimoHh).padStart(2, '0')}:${String(ultimoMm).padStart(2, '0')}`;
+    if (out.length && out[out.length - 1] !== ultimo) out.push(ultimo);
     return out;
 }
 
@@ -1134,7 +1138,7 @@ function manejarPausaComida(from, textoOriginal) {
         return (
             '¿Quién sale a comer?\n\n' +
             '• *login alex* y luego *pausa comida*\n' +
-            '• o *pausa comida alex* / *pausa comida ricardo*'
+            '• o *pausa comida hugo* / *pausa comida ricardo*'
         );
     }
     if (quitar) {
@@ -3339,7 +3343,7 @@ function manejarChancePendiente(texto) {
 
     const item = pendienteChancePorTexto(texto);
     if (!item) {
-        return `Hay varios chances pendientes. Responde *SI hugo*, *SI ricardo* o *SI alex*.`;
+        return `Hay varios chances pendientes. Responde *SI hugo* o *SI ricardo*.`;
     }
 
     if (si) {

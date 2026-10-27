@@ -55,12 +55,14 @@ module.exports = function perfilBarberia() {
             cotizacion: '🪑 ¿Quieres agendar?\n\n' +
                 'Entra a *barbería*, elige el servicio y responde *SI* o *NO*.',
             horario: '💈 Horario: *11:00 a 20:00* de lunes a viernes. Última cita: *20:00*.\n' +
-                'Domingo: última cita *15:00* (a las 14:59 o 15:00 todavía se puede agendar).\n' +
-                'Ricardo descansa *martes*. Hugo descansa *miércoles*.',
+                'Sábado: última cita *18:30*.\n' +
+                'Domingo: última cita *15:00*.\n' +
+                'Ricardo descansa *martes*. Hugo descansa *miércoles*.\n' +
+                '*Alex* no está disponible.',
             asesor: 'Si requieres ayuda, dime con quién quieres hablar:\n' +
-                '*Hugo*, *Ricardo* o *Alex*.',
+                '*Hugo* o *Ricardo*. *Alex* no está disponible.',
             contacto: 'Si requieres ayuda, escribe el nombre de quien buscas:\n' +
-                '*Hugo*, *Ricardo* o *Alex*.'
+                '*Hugo* o *Ricardo*. *Alex* no está disponible.'
         }
     };
 };

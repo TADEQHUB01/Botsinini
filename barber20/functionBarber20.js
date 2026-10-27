@@ -58,7 +58,8 @@ function comandosBarberos() {
         '🕒 *Turnos*\n' +
         '• Hugo descansa *miércoles*\n' +
         '• Ricardo descansa *martes*\n' +
-        '• Horario: lunes a viernes 11:00–20:00 (última cita 20:00). Domingo última cita 15:00\n\n' +
+        '• *Alex* no está disponible para citas\n' +
+        '• Horario: lunes a viernes última cita *20:00*. Sábado última cita *18:30*. Domingo última cita *15:00*\n\n' +
         '❌ Aquí no hay *reagendar*.'
     );
 }
@@ -126,7 +127,7 @@ function registrarChance({ cliente, servicio, barbero, slotHora, activos }) {
     const nombre = String(cliente || '').trim() || 'Sin nombre';
     const serv = String(servicio || '').trim();
     const barber = String(barbero || '').trim();
-    if (!barber) return { ok: false, error: 'Falta el barbero (Hugo, Ricardo o Alex).' };
+    if (!barber) return { ok: false, error: 'Falta el barbero (Hugo o Ricardo).' };
     if (!serv) return { ok: false, error: 'Falta el servicio (corte, barba, barba y corte, tinte de barba o servicio premium).' };
 
     const duracionMin = duracionChance(serv);
@@ -236,7 +237,7 @@ function iconoDisponibilidad(estado) {
 }
 
 function textoTablaDisponibilidad({ fecha, etiqueta, barberos, horas, celdas }) {
-    const nombres = barberos.length ? barberos : ['Hugo', 'Ricardo', 'Alex'];
+    const nombres = barberos.length ? barberos : ['Hugo', 'Ricardo'];
     if (!horas.length) {
         return `📋 *Disponibilidad ${etiqueta || fecha}*\n\nSin horarios abiertos ese día.`;
     }
@@ -553,12 +554,16 @@ function barberoAyuda(texto) {
     return null;
 }
 
+function mensajeAlexNoDisponible() {
+    return 'Alex no está disponible.\nElige a *Hugo* o *Ricardo*.';
+}
+
 function mensajeAyuda() {
-    return 'Si requieres ayuda, dime con quién quieres hablar:\n*Hugo*, *Ricardo* o *Alex*.';
+    return 'Si requieres ayuda, dime con quién quieres hablar:\n*Hugo* o *Ricardo*. *Alex* no está disponible.';
 }
 
 function iniciarAyuda(from, nombreBarbero, asesor) {
-    const nombre = nombreBarbero || 'Hugo, Ricardo o Alex';
+    const nombre = nombreBarbero || 'Hugo o Ricardo';
     return asesor.iniciar(from, {
         contactoLabel: `${nombre}`,
         primerPaso: 'descripcion',
@@ -591,7 +596,7 @@ function mensajeEstadoHorarioActual() {
     const restante = cierre - minutos;
 
     if (minutos < apertura || minutos > cierre) {
-        return `💈 Ahora mismo estamos fuera de horario. Última cita: lunes a viernes 20:00, domingo 15:00. Hora actual: ${horaTxt}.`;
+        return `💈 Ahora mismo estamos fuera de horario. Última cita: lunes a viernes 20:00, sábado 18:30, domingo 15:00. Hora actual: ${horaTxt}.`;
     }
     if (restante <= 30 && restante >= 15) {
         return `💈 Estamos por cerrar: quedan ${restante} minutos. La última cita es a las ${cierreTxt}. Hora actual: ${horaTxt}.`;
@@ -624,7 +629,7 @@ function elegirRespuesta(texto, ctx) {
             return textoSubmenuBarberia();
         case '3':
             console.log('switch -> barberia horario');
-            return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Ricardo descansa martes. Hugo descansa miércoles.');
+            return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Ricardo descansa martes. Hugo descansa miércoles. Alex no está disponible.');
         default:
             break;
     }
@@ -639,7 +644,7 @@ function elegirRespuesta(texto, ctx) {
     }
     if (t.includes('horario') || t.includes('cuando abren') || t.includes('a que hora')) {
         console.log('if -> barberia horario');
-        return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Ricardo descansa martes. Hugo descansa miércoles.');
+        return conEstadoHorario(RESPUESTAS.horario || '💈 Horario: 11:00 a 20:00. Ricardo descansa martes. Hugo descansa miércoles. Alex no está disponible.');
     }
     if (t.includes('contacto') || t.includes('asesor')) {
         console.log('if -> barberia contacto');
@@ -679,6 +684,9 @@ function elegirRespuesta(texto, ctx) {
 
 function manejarEsperaAyuda({ texto, from, helpers }) {
     const nombre = barberoAyuda(texto);
+    if (nombre === 'Alex') {
+        return { respuesta: mensajeAlexNoDisponible(), seguirEsperando: true };
+    }
     if (nombre) {
         console.log('if -> ayuda barberia por nombre');
         return { respuesta: iniciarAyuda(from, nombre, helpers.asesor), seguirEsperando: false };
@@ -701,6 +709,9 @@ function manejarEsperaAyuda({ texto, from, helpers }) {
 
 function iniciarContacto({ texto, from, asesor }) {
     const nombre = barberoAyuda(texto);
+    if (nombre === 'Alex') {
+        return { respuesta: mensajeAlexNoDisponible(), esperar: true };
+    }
     if (nombre) {
         return { respuesta: iniciarAyuda(from, nombre, asesor), esperar: false };
     }
